@@ -33,7 +33,7 @@ public static class ComplexNumericalExtensions
         var snapshot = variables?.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
         context ??= ComputationContext.Default;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, cancellationToken);
-        var effective = new ComputationContext(linked.Token, context.MaxOperations, context.Progress, context.ProgressInterval);
+        var effective = context.WithCancellation(linked.Token);
         return await Task.Run(() => expression.Approximate(fractionalDigits, radix, snapshot, effective), linked.Token).ConfigureAwait(false);
     }
 }

@@ -12,27 +12,28 @@ public sealed partial class MainView
     private Button? undoButton, redoButton;
     private EditorSymbol? menuSymbol;
     private Grid? editingTools;
-    private RowDefinition? editingToolsRow;
     private BrandMark? aboutMark;
     private Grid? replayPad;
     private readonly List<EditorSymbol> directionSymbols = new();
     private readonly List<RepeatButton> directionButtons = new();
     private readonly List<EditorSymbol> editingSymbols = new();
     private bool nativeEditMenuInstalled;
-    private sealed record EditorSnapshot(string Source, int Caret, int SelectionLength, FormulaEditSession? Formula);
+    private sealed record EditorSnapshot(string Source, int Caret, int SelectionLength, FormulaEditSession? Formula,
+        FormulaCaretSlot? Anchor, FormulaCaretSlot? Focus);
 
     private void RememberEditorPosition()
     {
         if (!loaded || updating || input == null || input.Text != workspace.Session.Draft
             || formulaEdit != null && formulaEdit.Source != input.Text) return;
         var field = formulaEdit == null ? input : formulaInput;
-        workspace.EditorState = new EditorSnapshot(input.Text, CaretPosition, field.SelectionLength, formulaEdit?.Clone());
+        workspace.EditorState = new EditorSnapshot(input.Text, CaretPosition, field.SelectionLength, formulaEdit?.Clone(), selectionAnchor, selectionFocus);
     }
 
     private bool RestoreEditorPosition(object? state)
     {
         if (state is not EditorSnapshot saved || saved.Source != workspace.Session.Draft) return false;
         updating = true;
+        selectionAnchor = saved.Anchor; selectionFocus = saved.Focus;
         formulaEdit = saved.Formula?.Clone();
         input.Select(saved.Caret, formulaEdit == null ? saved.SelectionLength : 0);
         if (formulaEdit != null)
@@ -58,7 +59,7 @@ public sealed partial class MainView
         row.ColumnDefinitions.Add(new ColumnDefinition());
         undoButton = EditingButton(EditorSymbolKind.Undo, "撤销  ⌘Z", UndoEdit);
         row.Children.Add(undoButton);
-        var pad = replayPad = new Grid { Background = SystemBrush("tertiarySystemFillColor"), CornerRadius = new CornerRadius(34) };
+        var pad = replayPad = new Grid { Background = TransparentBrush() };
         foreach (double width in new[] { 1.0, 1.2, 1 }) pad.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width, GridUnitType.Star) });
         foreach (double height in new[] { 1.0, .8, 1 }) pad.RowDefinitions.Add(new RowDefinition { Height = new GridLength(height, GridUnitType.Star) });
         var left = DirectionButton(EditorSymbolKind.Previous, VirtualKey.Left, "向左移动；结果后编辑原式末尾");
@@ -88,7 +89,7 @@ public sealed partial class MainView
         {
             Style = (Style)Application.Current.Resources["InstrumentDirectionStyle"], Delay = 400, Interval = 75,
             Background = TransparentBrush(), BorderBrush = TransparentBrush(), BorderThickness = new Thickness(0),
-            Padding = new Thickness(0), MinWidth = 0, MinHeight = 0, CornerRadius = new CornerRadius(16),
+            Padding = new Thickness(0), MinWidth = 0, MinHeight = 0, CornerRadius = new CornerRadius(5),
             HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch
         };
         var symbol = new EditorSymbol(kind, SystemBrush("labelColor"));
@@ -112,20 +113,17 @@ public sealed partial class MainView
 
     private void UpdateEditorToolSizes()
     {
-        double scale = SurfaceScale;
         UpdateMenuSymbolSize();
-        if (entry != null) entry.ColumnDefinitions[0].Width = new GridLength(40 / scale);
-        if (scopeAction != null) scopeAction.Width = 36 / scale;
-        if (parentScopeSymbol != null) parentScopeSymbol.Width = parentScopeSymbol.Height = 20 / scale;
-        if (clearScopeSymbol != null) clearScopeSymbol.Width = clearScopeSymbol.Height = 20 / scale;
-        if (formulaInput != null) formulaInput.Margin = new Thickness(0, 0, 36 / scale, 0);
-        if (editingTools != null) { editingTools.MaxWidth = 204 / scale; editingTools.Height = 68 / scale; }
-        if (editingToolsRow != null) editingToolsRow.Height = new GridLength(72 / scale);
-        if (replayPad != null) { replayPad.Width = 104 / scale; replayPad.Height = 64 / scale; }
-        if (aboutMark != null) aboutMark.Width = aboutMark.Height = 20 / scale;
-        for (int i = 0; i < editingSymbols.Count; i++)
-            editingSymbols[i].Width = editingSymbols[i].Height = 20 / scale;
-        foreach (var symbol in directionSymbols) symbol.Width = symbol.Height = 20 / scale;
+        // The navigation rectangle is in design units. Glyphs use the key type
+        // scale, so they stay legible in a small window yet fit their own row.
+        double type = layout.TypeScale, width = layout.Navigation.Width, height = layout.Navigation.Height;
+        if (editingTools != null) { editingTools.MaxWidth = Math.Clamp(width, 0, 260); editingTools.Height = Math.Max(0, height - 4); }
+        if (replayPad != null) { replayPad.Width = Math.Clamp(width * .46, 64, 120); replayPad.Height = Math.Max(0, height - 6); }
+        if (aboutMark != null) aboutMark.Width = aboutMark.Height = Math.Max(1, Math.Min(18 * type, (height - 8) * .4));
+        double icon = Math.Max(1, Math.Min(20 * type, (height - 8) * .5));
+        foreach (var symbol in editingSymbols) symbol.Width = symbol.Height = icon;
+        double arrow = Math.Max(1, Math.Min(20 * type, (height - 8) / 2.8));
+        foreach (var symbol in directionSymbols) symbol.Width = symbol.Height = arrow;
     }
 
     private void UpdateMenuSymbolSize()
@@ -135,8 +133,9 @@ public sealed partial class MainView
         double shrink = label.ActualWidth > 0 && label.ActualHeight > 0
             ? Math.Min(1, Math.Min(box.ActualWidth / label.ActualWidth, box.ActualHeight / label.ActualHeight)) : 1;
         if (shrink <= 0) return;
-        // The vector's round caps occupy 19.6 of its 20 design units.
-        menuSymbol.Width = label.InkWidth * shrink * 20 / 19.6;
+        // The vector's round caps occupy 19.6 of its 20 design units. The toolbar
+        // is scaled by ToolbarScale, so divide it out to match the visible ink.
+        menuSymbol.Width = label.InkWidth * shrink * 20 / 19.6 / layout.ToolbarScale;
         menuSymbol.Height = menuSymbol.Width * .8;
     }
 
@@ -202,11 +201,10 @@ public sealed partial class MainView
         var menu = new MenuFlyout();
         MenuItem(menu, "上一个公式位置  ←", () => MoveInputCaret(-1));
         MenuItem(menu, "下一个公式位置  →", () => MoveInputCaret(1));
-        MenuItem(menu, "编辑完整算式  ⌘L", () =>
-        {
-            formulaEdit = null; UpdateFormulaInputVisibility();
-            input.Focus(FocusState.Programmatic); input.SelectAll();
-        });
+        MenuItem(menu, "复制选中内容  ⌘C", CopyFormulaSelection);
+        MenuItem(menu, "粘贴  ⌘V", () => _ = PasteFormulaAsync());
+        MenuItem(menu, "全选  ⌘A", SelectAllFormula);
+        MenuItem(menu, "文本编辑…  ⌘L", () => _ = ShowSourceEditorAsync());
         return menu;
     }
 }

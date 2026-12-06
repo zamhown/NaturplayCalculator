@@ -108,8 +108,10 @@ namespace NaturplayCalculator.Tests
         public void SymbolicExpansionAndIntegerSizeAreBounded()
         {
             Assert.Throws<MathException>(() => Exact("(a+b+c+d+f+g+h+j)^20"));
-            Assert.Throws<MathException>(() => Exact("2^1000000000"));
-            Assert.Throws<MathException>(() => Exact("1E99999999"));
+            // Exact powers too large to expand stay exact instead of failing; their digits are never produced.
+            Assert.Equal("2^1000000000", Exact("2^1000000000").Value.Code);
+            Assert.Equal("10^99999999", Exact("1E99999999").Value.Code);
+            Assert.Throws<MathException>(() => new CalculationEngine().Evaluate("2^1000000000"));
             Assert.Throws<OperationCanceledException>(() => new CalculationEngine().Evaluate("(a+b)^2", new CalculationOptions { Mode = CalculationMode.Symbolic }, new CancellationToken(true)));
         }
         [Fact]

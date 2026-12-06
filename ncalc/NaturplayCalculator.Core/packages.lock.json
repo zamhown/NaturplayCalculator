@@ -18,6 +18,30 @@
         "dependencies": {
           "Newtonsoft.Json": "[13.0.4, )"
         }
+      },
+      "naturplaymath": {
+        "type": "Project",
+        "dependencies": {
+          "NaturplayMath.Core": "[1.0.0, )",
+          "NaturplayMath.Numerics": "[1.0.0, )",
+          "NaturplayMath.Symbolics": "[1.0.0, )"
+        }
+      },
+      "naturplaymath.core": {
+        "type": "Project"
+      },
+      "naturplaymath.numerics": {
+        "type": "Project",
+        "dependencies": {
+          "NaturplayMath.Core": "[1.0.0, )",
+          "NaturplayMath.Symbolics": "[1.0.0, )"
+        }
+      },
+      "naturplaymath.symbolics": {
+        "type": "Project",
+        "dependencies": {
+          "NaturplayMath.Core": "[1.0.0, )"
+        }
       }
     }
   }

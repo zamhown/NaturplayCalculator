@@ -21,11 +21,10 @@ public class CasContractTests
     [Fact]
     public void ComplexCovarianceUsesHermitianConvention()
     {
-        var x = new[] { ComplexExpression.I, -ComplexExpression.I };
-        var y = new[] { ComplexExpression.One, -ComplexExpression.One };
-        Assert.Equal(ComplexExpression.One, SymbolicStatistics.Variance(x));
-        Assert.Equal(ComplexExpression.I, SymbolicStatistics.Covariance(x, y));
-        Assert.Equal(-ComplexExpression.I, SymbolicStatistics.Covariance(y, x));
+        static string Exact(string input) => NaturplayMath.Calculation.MathEngine.Evaluate(input, new() { Mode = NaturplayMath.Calculation.CalculationMode.Symbolic }).Text;
+        Assert.Equal("1", Exact("D(i,-i)"));
+        Assert.Equal("i", Exact("Cov(i,-i,,1,-1)"));
+        Assert.Equal("-i", Exact("Cov(1,-1,,i,-i)"));
     }
 
     [Fact]

@@ -33,33 +33,6 @@ public static partial class MathJson
         var root = document.RootElement; CheckHeader(root, "complex");
         return new(DeserializeExpression(root.GetProperty("real").GetRawText(), scoped), DeserializeExpression(root.GetProperty("imaginary").GetRawText(), scoped));
     }
-    public static string Serialize(ExpressionMatrix matrix, ComputationContext? context = null)
-    {
-        ArgumentNullException.ThrowIfNull(matrix);
-        context ??= ComputationContext.Default;
-        var scoped = context.Bind(context.Start());
-        return Write(writer =>
-        {
-            writer.WriteString("type", "matrix"); writer.WriteNumber("rows", matrix.Rows); writer.WriteNumber("columns", matrix.Columns);
-            writer.WriteStartArray("entries");
-            for (int row = 0; row < matrix.Rows; row++) for (int column = 0; column < matrix.Columns; column++) writer.WriteRawValue(Serialize(matrix[row, column], scoped));
-            writer.WriteEndArray();
-        });
-    }
-    public static ExpressionMatrix DeserializeMatrix(string json, ComputationContext? context = null)
-    {
-        context ??= ComputationContext.Default;
-        var scoped = context.Bind(context.Start());
-        using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 256 });
-        var root = document.RootElement; CheckHeader(root, "matrix");
-        int rows = root.GetProperty("rows").GetInt32(), columns = root.GetProperty("columns").GetInt32();
-        var entries = root.GetProperty("entries");
-        if (rows < 0 || columns < 0 || (long)rows * columns != entries.GetArrayLength()) throw new FormatException("Matrix dimensions do not match the entries.");
-        var values = new ComplexExpression[rows, columns];
-        int index = 0;
-        for (int row = 0; row < rows; row++) for (int column = 0; column < columns; column++) values[row, column] = DeserializeComplex(entries[index++].GetRawText(), scoped);
-        return new(values);
-    }
     public static string Serialize(Expression expression, ComputationContext? context = null)
     {
         ArgumentNullException.ThrowIfNull(expression);

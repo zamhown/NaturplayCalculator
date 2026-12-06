@@ -38,9 +38,9 @@ public class RationalTests
     {
         Assert.Equal(new Rational(-2, 3), new Rational(14, -21));
         Assert.Equal(new Rational(2, 3), new Rational(-14, -21));
-        Assert.Throws<DivideByZeroException>(() => new Rational(0, 0));
-        Assert.Throws<DivideByZeroException>(() => new Rational(1) / Rational.Zero);
-        Assert.Throws<DivideByZeroException>(() => new Rational(1) % Rational.Zero);
+        Assert.Equal(MathErrorCode.DivisionByZero, Assert.Throws<MathDomainException>(() => new Rational(0, 0)).Code);
+        Assert.Equal(MathErrorCode.DivisionByZero, Assert.Throws<MathDomainException>(() => new Rational(1) / Rational.Zero).Code);
+        Assert.Equal(MathErrorCode.DivisionByZero, Assert.Throws<MathDomainException>(() => new Rational(1) % Rational.Zero).Code);
     }
     [Theory]
     [InlineData(0)]

@@ -11,6 +11,11 @@ namespace NaturplayCalculator.Tests
             public TexGlyphMetrics Measure(string text, double size, TexFont font) =>
                 new TexGlyphMetrics(text.Length * .55 * size, .65 * size, text.Contains("g") ? .22 * size : 0);
         }
+        private sealed class OvershootMetrics : ITexFontMetrics
+        {
+            public TexGlyphMetrics Measure(string text, double size, TexFont font) =>
+                new TexGlyphMetrics(text.Length * .55 * size, .66 * size, .03 * size);
+        }
         private sealed class ItalicOverhangMetrics : ITexFontMetrics
         {
             public TexGlyphMetrics Measure(string text, double size, TexFont font) => text == "g"
@@ -45,6 +50,46 @@ namespace NaturplayCalculator.Tests
             Assert.Equal(digit.Baseline, g.Baseline);
             Assert.True(g.Bounds.Bottom > digit.Bounds.Bottom);
             Assert.Equal(g.Bounds.Bottom, layout.Height, 6);
+        }
+        [Fact]
+        public void SquarePlaceholderIsOutlinedLikeTheInkBoxOfADigit()
+        {
+            var engine = new TexLayoutEngine(new InkMetrics());
+            var number = engine.Render("0", 24);
+            var digit = number.Commands.Single();
+            var layout = engine.Render(@"\square", 24);
+            var box = layout.Commands.Single(c => c.Text == "□");
+            // A closed stroke, not the font's wide em-square glyph.
+            Assert.Equal(TexDrawKind.Polyline, box.Kind);
+            Assert.Equal(5, box.Points.Count);
+            Assert.Equal(box.Points[0].X, box.Points[4].X, 6); Assert.Equal(box.Points[0].Y, box.Points[4].Y, 6);
+            // The stroke's outer edge is the digit's ink box: narrower than tall, standing on the baseline.
+            double left = box.Points.Min(p => p.X) - box.Thickness / 2, right = box.Points.Max(p => p.X) + box.Thickness / 2;
+            double top = box.Points.Min(p => p.Y) - box.Thickness / 2, bottom = box.Points.Max(p => p.Y) + box.Thickness / 2;
+            Assert.Equal(digit.Bounds.X, left, 6); Assert.Equal(digit.Bounds.Right, right, 6);
+            Assert.Equal(digit.Bounds.Y, top, 6); Assert.Equal(digit.Baseline, bottom, 6);
+            Assert.True(right - left < bottom - top);
+            Assert.Equal(digit.Baseline, box.Baseline, 6);
+        }
+        [Fact]
+        public void PlaceholderSuperscriptStandsClearOfItsBase()
+        {
+            var layout = new TexLayoutEngine(new InkMetrics()).Render(@"\square^{\square}", 24);
+            var boxes = layout.Commands.Where(c => c.Text == "□").OrderBy(c => c.Points.Min(p => p.X)).ToArray();
+            double baseRight = boxes[0].Points.Max(p => p.X) + boxes[0].Thickness / 2;
+            double scriptLeft = boxes[1].Points.Min(p => p.X) - boxes[1].Thickness / 2;
+            Assert.True(scriptLeft - baseRight >= 24 * .1 - 1e-6, $"gap {scriptLeft - baseRight}");
+        }
+        [Fact]
+        public void PlaceholdersSitTheSameDistanceAboveAndBelowAFractionBar()
+        {
+            // Digits overshoot the baseline a little; the outlined box does not.
+            var layout = new TexLayoutEngine(new OvershootMetrics()).Render(@"\frac{\square}{\square}", 24);
+            var rule = layout.Commands.Single(c => c.Kind == TexDrawKind.Rule);
+            var boxes = layout.Commands.Where(c => c.Text == "□").OrderBy(c => c.Points.Min(p => p.Y)).ToArray();
+            double above = rule.Bounds.Y - (boxes[0].Points.Max(p => p.Y) + boxes[0].Thickness / 2);
+            double below = boxes[1].Points.Min(p => p.Y) - boxes[1].Thickness / 2 - rule.Bounds.Bottom;
+            Assert.Equal(above, below, 6);
         }
         [Fact]
         public void FractionClearanceIsMeasuredFromTheActualDescender()

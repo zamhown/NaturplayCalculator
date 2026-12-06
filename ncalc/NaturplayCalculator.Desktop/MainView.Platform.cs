@@ -6,6 +6,7 @@ using Naturplay.Tex;
 using NaturplayCalculator.Expressions;
 using NaturplayCalculator.History;
 using NaturplayCalculator.Model;
+using NaturplayCalculator.Presentation;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 
@@ -55,11 +56,17 @@ public sealed partial class MainView
         var material = new ToggleMenuFlyoutItem { Text = "系统毛玻璃", IsChecked = acrylic };
         material.Click += (_, _) => AfterMenuClosed(menu, () => { acrylic = material.IsChecked; RebuildSurfacePreservingInput(); SavePreferences(); });
         menu.Items.Add(material);
+        var tape = new ToggleMenuFlyoutItem { Text = "纸面显示最近计算", IsChecked = showTape };
+        tape.Click += (_, _) => AfterMenuClosed(menu, () => { showTape = tape.IsChecked; RenderFormulas(); SavePreferences(); });
+        menu.Items.Add(tape);
         var floating = new ToggleMenuFlyoutItem { Text = "置顶 · 所有桌面", IsChecked = alwaysOnTop };
         floating.Click += (_, _) => AfterMenuClosed(menu, ToggleAlwaysOnTop);
         menu.Opening += (_, _) => floating.IsChecked = alwaysOnTop;
         menu.Items.Add(floating);
         menu.Items.Add(new MenuFlyoutSeparator());
+        MenuItem(menu, "文本编辑…  ⌘L", () => _ = ShowSourceEditorAsync());
+        MenuItem(menu, "复制结果  ⌘⇧C", CopyResult);
+        MenuItem(menu, "显示 / 隐藏过程", () => { showSteps = !showSteps; Refresh(); });
         MenuItem(menu, "导出公式为 SVG…", () => _ = ExportAsync(false));
         MenuItem(menu, "导出会话…", () => _ = ExportAsync(true));
         MenuItem(menu, "打开会话 / JSON / XML…", () => _ = ImportAsync());
@@ -75,6 +82,13 @@ public sealed partial class MainView
         if (!MacWindowIntegration.SetAlwaysOnTop(next))
         { notification = "暂时无法更改窗口置顶状态"; UpdateStatus(); return; }
         alwaysOnTop = next; UpdateModeButtons(); SavePreferences();
+        // Changing AppKit's activation policy can deactivate the text bridge.
+        // The title-bar action must leave the current formula ready for typing.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            MacWindowIntegration.Activate();
+            (formulaEdit == null ? input : formulaInput).Focus(FocusState.Programmatic);
+        });
     }
 
     private static void MenuItem(MenuFlyout menu, string label, Action action)
@@ -95,25 +109,34 @@ public sealed partial class MainView
     private MenuFlyout FunctionMenu()
     {
         var menu = new MenuFlyout();
-        foreach (var (name, value) in new[]
+        var catalog = ScientificKeypad.All.ToDictionary(key => key.Operation);
+        foreach (var (name, operations) in new[]
         {
-            ("分数  a/b", "fraction"), ("2 × 2 矩阵", "matrix"), ("行列式  |A|", "Abs"), ("秩  rank", "rank"),
-            ("转置", "^T"), ("逆矩阵", "1/x"), ("平均数  E", "Ex"), ("方差  D", "Dx"),
-            ("协方差  Cov", "Cov"), ("相关系数  ρ", "rho"), ("排列  nPr", "nPr"), ("组合  nCr", "nCr")
-        }) MenuItem(menu, name, () => Key(value));
-        var extra = new MenuFlyoutSubItem { Text = "更多函数与常数" };
-        foreach (var (name, value) in new[]
-        {
-            ("虚数单位 i", "i"), ("常用对数 log", "log"), ("绝对值 abs", "abs"),
-            ("双曲正弦 sinh", "sinh"), ("双曲余弦 cosh", "cosh"), ("双曲正切 tanh", "tanh"),
-            ("阶乘 n!", "n!"), ("双阶乘 n!!", "n!!"), ("百分数 %", "%"), ("平方 x²", "x²"), ("倒数 1/x", "1/x"),
-            ("自然指数 eˣ", "eˣ"), ("十进制指数 10ˣ", "10ˣ"), ("输入负号 (-)", "(-)")
+            ("分数、幂与根式", new[] { "fraction", "√", "yroot", "xʸ", "x²", "1/x", "%" }),
+            ("三角与反三角", new[] { "sin", "cos", "tan", "asin", "acos", "atan" }),
+            ("对数与指数", new[] { "ln", "log", "eˣ", "10ˣ" }),
+            ("双曲与反双曲", new[] { "sinh", "cosh", "tanh", "asinh", "acosh", "atanh" }),
+            ("排列、组合与取余", new[] { "n!", "n!!", "nPr", "nCr", "mod" }),
+            ("统计", new[] { "Ex", "Dx", "Cov", "rho" }),
+            ("矩阵与绝对值", new[] { "matrix", "abs", "^T", "1/x", "rank" })
         })
         {
-            var item = new MenuFlyoutItem { Text = name };
-            item.Click += (_, _) => AfterMenuClosed(menu, () => Key(value)); extra.Items.Add(item);
+            var group = new MenuFlyoutSubItem { Text = name };
+            foreach (string operation in operations)
+            {
+                var key = catalog[operation]; var item = new MenuFlyoutItem { Text = key.Help };
+                item.Click += (_, _) => AfterMenuClosed(menu, () => Key(key.Operation)); group.Items.Add(item);
+            }
+            menu.Items.Add(group);
         }
-        menu.Items.Add(extra);
+        var constants = new MenuFlyoutSubItem { Text = "常数与变量" };
+        foreach (var (name, operation) in new[] { ("圆周率 π", "π"), ("自然常数 e", "e"), ("虚数单位 i", "i"),
+            ("上一次答案 Ans", "Ans"), ("变量 x", "x"), ("变量 y", "y"), ("变量 z", "z"), ("负号", "(-)") })
+        {
+            var item = new MenuFlyoutItem { Text = name };
+            item.Click += (_, _) => AfterMenuClosed(menu, () => Key(operation)); constants.Items.Add(item);
+        }
+        menu.Items.Add(constants);
         return menu;
     }
 
@@ -141,13 +164,13 @@ public sealed partial class MainView
             {
                 "Naturplay Calculator", "按你思考的方式书写数学。",
                 "数值模式用于近似计算；符号模式保留精确分数、根式和字母变量。精确结果旁的“小数／精确”只切换显示，不改变 Ans 或历史。",
-                "按光标位置输入。√、sin 先打开参数位置；平方、阶乘作用于左侧操作数。÷ 保持行内除法，a/b 打开上下排列的分数模板。省略乘号先组成一个因子：6÷2(1+2)=1；明确输入 × 则 6÷2×(1+2)=9。",
-                "← → 沿公式移动，↑ ↓ 在分子／分母、底数／指数或矩阵同列间移动。当前输入区域使用主文字色。输入框的折箭头或 ⌥→ 退出结构；⌥← 返回结构之前。2nd 后按方向键也可跳出结构。右括号只关闭括号或函数。",
+                "按光标位置输入。√、sin 先打开参数位置；平方、阶乘作用于左侧操作数。÷ 保持行内除法，分数图标打开上下排列的分数模板。省略乘号先组成一个因子：6÷2(1+2)=1；明确输入 × 则 6÷2×(1+2)=9。",
+                "← → 沿公式移动，↑ ↓ 在分子／分母、底数／指数或矩阵同列间移动。直接点按公式定位，拖动或 ⇧方向键选择；跨越结构时选择完整运算项。当前输入区域使用主文字色。工具栏的折箭头或 ⌥→ 退出结构；⌥← 返回结构之前。2nd 后按方向键也可跳出结构。右括号只关闭括号或函数。",
                 "结果后 ← 从原式末尾编辑，→ 从开头编辑；长结果优先左右滚动，点原式或 ⌘L 可编辑。↑ ↓ 查看历史。长按方向按钮连续移动，中央羽毛打开说明。",
                 "2nd 只作用于下一次按键；(-) 输入负数前缀。DEL 删除字符、完整函数名或空模板。含 Ans 的算式连续按 =，会用最新结果继续计算。错误旁的“定位”可回到出错位置。⌘Z 撤销，⇧⌘Z 重做。",
                 "1/3 + 1/6  →  1/2\nsqrt(8)  →  2√2\n(a+b)^2  →  a²+2ab+b²",
                 "矩阵用逗号分列、双逗号分行，例如 (1,2,,3,4)。使用矩阵菜单进行行列式、转置、逆和统计运算。",
-                "↵ 计算    esc 清空 / 取消计算\n⌘L 编辑算式    ⌘⇧C 复制结果    ⌘S 导出公式",
+                "↵ 计算    esc 清空 / 取消计算\n⌘L 文本编辑    ⌘A 全选算式    ⌘⇧C 复制结果    ⌘S 导出公式",
                 "历史条目保留计算模式、角度单位与原始结果。点击条目恢复时不会重新计算，也不会修改 Ans。",
                 "图钉将同一个窗口置顶到所有桌面和全屏空间。浮窗模式暂时隐藏 Dock 入口并禁用最小化；再次点击图钉即可恢复。"
             })
@@ -260,7 +283,7 @@ public sealed partial class MainView
     private void WriteWindowDiagnostics()
     {
         if (!loaded) return;
-        string value = MacWindowIntegration.DescribeWindowBehavior();
+        string value = MacWindowIntegration.DescribeWindowBehavior() + $"; ScientificKeyboard={MacScientificKeyboard.IsInstalled}";
         if (value == previousWindowDiagnostics) return;
         try
         {
@@ -284,6 +307,7 @@ public sealed partial class MainView
                 if (Enum.TryParse<ElementTheme>(lines[0], out var savedTheme) && Enum.IsDefined(savedTheme)) theme = savedTheme;
                 acrylic = lines[1] != "opaque";
                 alwaysOnTop = lines.Length > 3 && lines[3] == "floating";
+                showTape = lines.Length <= 4 || lines[4] != "notape";
             }
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
@@ -294,7 +318,7 @@ public sealed partial class MainView
         {
             Directory.CreateDirectory(dataDirectory);
             string path = Path.Combine(dataDirectory, "appearance.txt");
-            File.WriteAllLines(path + ".tmp", new[] { theme.ToString(), acrylic ? "glass" : "opaque", "hidden", alwaysOnTop ? "floating" : "normal" });
+            File.WriteAllLines(path + ".tmp", new[] { theme.ToString(), acrylic ? "glass" : "opaque", "hidden", alwaysOnTop ? "floating" : "normal", showTape ? "tape" : "notape" });
             File.Move(path + ".tmp", path, true);
             WriteWindowDiagnostics();
         }

@@ -52,9 +52,7 @@ public class CertificationBoundaryTests
     {
         // This identity is zero, but it is outside the simplifier's proof rules.
         // Enclosing zero with a small error is not a proof of exact rank zero.
-        var unresolved = ExpressionParser.Parse("sin(1)*sin(2)+cos(1)*cos(2)-cos(1)");
-        var options = new ApproximationOptions(new Rational(1, 1000));
-        foreach (var value in new[] { new ComplexExpression(unresolved), new ComplexExpression(Expression.Integer(0), unresolved) })
-            Assert.Throws<UndeterminedRankException>(() => new ExpressionMatrix(new[,] { { value } }).RankCertified(options));
+        foreach (var cell in new[] { "sin(1)sin(2)+cos(1)cos(2)-cos(1)", "i(sin(1)sin(2)+cos(1)cos(2)-cos(1))" })
+            Assert.Throws<InsufficientPrecisionException>(() => NaturplayMath.Calculation.MathEngine.Evaluate("rank((" + cell + ",))"));
     }
 }

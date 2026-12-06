@@ -56,7 +56,7 @@ public class SerializationTests
     {
         Assert.Throws<FormatException>(() => MathJson.DeserializeExpression(MathJson.Serialize(Expression.Integer(1)).Replace("\"version\":1", "\"version\":2")));
         Assert.Throws<ArgumentException>(() => MathJson.DeserializeInterval("{\"version\":1,\"type\":\"interval\",\"lower\":\"2\",\"upper\":\"1\"}"));
-        Assert.Throws<DivideByZeroException>(() => MathJson.DeserializeInterval("{\"version\":1,\"type\":\"interval\",\"lower\":\"1/0\",\"upper\":\"1\"}"));
+        Assert.Throws<MathDomainException>(() => MathJson.DeserializeInterval("{\"version\":1,\"type\":\"interval\",\"lower\":\"1/0\",\"upper\":\"1\"}"));
     }
     [Fact]
     public void StorageUsesOneCancellableBudgetAcrossAllNodesAndDigits()

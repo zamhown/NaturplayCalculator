@@ -7,7 +7,7 @@ namespace NaturplayCalculator.Desktop;
 
 public sealed partial class MainView
 {
-    private bool ApplyOperator(string operation)
+    private bool ApplyOperator(string operation, int matrixRows = 2, int matrixColumns = 2)
     {
         var field = formulaEdit == null ? input : formulaInput;
         string source = field.Text;
@@ -19,7 +19,7 @@ public sealed partial class MainView
         if (afterResult) { source = continueFromResult ? "Ans" : ""; start = source.Length; }
         bool followsFraction = formulaEdit?.FollowsFractionAt(CaretPosition) == true;
         int? completedStart = formulaEdit?.CompletedOperandStartAt(CaretPosition);
-        if (!OperatorEditor.TryApply(source, start, length, operation, out var operationEdit, followsFraction, completedStart)) return false;
+        if (!OperatorEditor.TryApply(source, start, length, operation, out var operationEdit, followsFraction, completedStart, matrixRows, matrixColumns)) return false;
         if (!afterResult && operationEdit.Text == source && operationEdit.SelectionStart == start
             && operationEdit.SelectionLength == length) return true;
 

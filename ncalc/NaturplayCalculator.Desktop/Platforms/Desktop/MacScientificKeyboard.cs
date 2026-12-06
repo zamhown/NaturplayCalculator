@@ -36,6 +36,14 @@ internal static class MacScientificKeyboard
     private static nint monitor, block, descriptor, signature, window;
     public static bool IsInstalled => monitor != 0;
 
+    public static void Remove()
+    {
+        if (monitor != 0)
+            Send(objc_getClass("NSEvent"), sel_registerName("removeMonitor:"), monitor);
+        monitor = window = 0;
+        handler = null;
+    }
+
     public static bool Install(nint calculatorWindow, Func<Key, bool> callback)
     {
         if (!OperatingSystem.IsMacOS() || calculatorWindow == 0) return false;
@@ -91,7 +99,7 @@ internal static class MacScientificKeyboard
             {
                 123 => VirtualKey.Left, 124 => VirtualKey.Right, 125 => VirtualKey.Down, 126 => VirtualKey.Up,
                 51 => VirtualKey.Back, 117 => VirtualKey.Delete, 36 or 76 => VirtualKey.Enter,
-                53 => VirtualKey.Escape, _ => VirtualKey.None
+                53 => VirtualKey.Escape, 115 => VirtualKey.Home, 119 => VirtualKey.End, _ => VirtualKey.None
             }, text, (modifiers & ((1L << 18) | (1L << 20))) != 0, shift, (modifiers & (1L << 19)) != 0);
             return handler?.Invoke(key) == true ? 0 : nativeEvent;
         }

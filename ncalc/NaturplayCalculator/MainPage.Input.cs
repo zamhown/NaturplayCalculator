@@ -21,7 +21,7 @@ namespace NaturplayCalculator
         private bool changingCaret, composingFormula, caretsSuppressed;
 
         private TexCaretStop FormulaScopeExit(InputEdit edit) => edit.ExitsFormulaScope && formulaCaret != null
-            ? formulaCaretMap.Move(formulaCaretMap.RowBoundary(formulaCaret, true), 1).Geometry : null;
+            ? formulaCaretMap.ParentScope(formulaEdit, formulaCaret)?.Geometry : null;
 
         private void FinishInputCaret(InputEdit edit, TexCaretStop exit)
         {

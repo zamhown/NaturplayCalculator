@@ -110,7 +110,7 @@ namespace NaturplayCalculator.Tests
             var map = Map(source);
             var empty = map.Slots.Where(s => s.Region != null && Buffer(source, s) == "").ToArray();
             Assert.NotEmpty(empty);
-            var numerator = empty.OrderBy(s => s.Geometry.Top).First();
+            var numerator = map.FromGeometry(empty.OrderBy(s => s.Geometry.Top).First().Geometry);
             var denominator = map.MoveVertical(numerator, 1);
             Assert.True(denominator.Geometry.Top > numerator.Geometry.Top);
             Assert.Equal("", Buffer(source, denominator));

@@ -11,7 +11,28 @@ public sealed partial class MainView
 
     private bool TryHandleNativeScientificKey(MacScientificKeyboard.Key key)
     {
-        if (!loaded || dialogOpen || nativePickerOpen || !IsEnabled || key.Command || !HasScientificKeyboardFocus()) return false;
+        if (!loaded || dialogOpen || composing || nativePickerOpen || !IsEnabled || !HasScientificKeyboardFocus()) return false;
+        if (key.Command)
+        {
+            // Capture formula-wide shortcuts before the hidden local buffer
+            // handles Select All, or a queued XAML event loses its modifier flags.
+            if (key.Option) return false;
+            switch (key.Text.ToLowerInvariant())
+            {
+                case "a" when !key.Shift: SelectAllFormula(); return true;
+                case "l" when !key.Shift: _ = ShowSourceEditorAsync(); return true;
+                case "c" when key.Shift: CopyResult(); return true;
+                default: return false;
+            }
+        }
+        var field = formulaEdit == null ? input : formulaInput;
+        bool literal = IsLiteralTypingContext(field.Text, Math.Clamp(field.SelectionStart, 0, field.Text.Length));
+        if (literal && key.Code is not VirtualKey.Enter and not VirtualKey.Escape) return false;
+        EchoKey(key);
+        if (key.Shift && !key.Option && key.Code is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down or VirtualKey.Home or VirtualKey.End)
+        {
+            ExtendFormulaSelection(key.Code); return true;
+        }
         if (!key.Shift && key.Option && key.Code is VirtualKey.Left or VirtualKey.Right)
         {
             MoveToParentScope(key.Code == VirtualKey.Right); ConsumeShift(); return true;
@@ -23,6 +44,12 @@ public sealed partial class MainView
         if (!key.Shift && !key.Option && key.Code is VirtualKey.Back or VirtualKey.Delete)
         {
             DeleteScientific(key.Code == VirtualKey.Back); ConsumeShift(); return true;
+        }
+        if (!key.Shift && !key.Option && key.Code is VirtualKey.Home or VirtualKey.End
+            && formulaCaret != null && caretMap != null && formulaEdit != null)
+        {
+            SelectFormulaCaret(caretMap.RowBoundary(formulaCaret, key.Code == VirtualKey.End));
+            ConsumeShift(); return true;
         }
         if (!key.Option && !key.Shift && key.Code == VirtualKey.Enter)
         {
@@ -41,6 +68,7 @@ public sealed partial class MainView
         // XAML flyouts live in a separate visual tree. Their arrows and text
         // belong to the menu, not to the calculator behind it.
         if (XamlRoot == null) return false;
+        if (VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Any(popup => popup.IsOpen && popup.IsLightDismissEnabled)) return false;
         for (var element = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
             element != null; element = VisualTreeHelper.GetParent(element))
             if (ReferenceEquals(element, this)) return true;

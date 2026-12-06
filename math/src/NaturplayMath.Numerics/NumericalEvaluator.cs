@@ -20,7 +20,7 @@ public static class NumericalEvaluator
     {
         context ??= ComputationContext.Default;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, cancellationToken);
-        var effective = new ComputationContext(linked.Token, context.MaxOperations, context.Progress, context.ProgressInterval);
+        var effective = context.WithCancellation(linked.Token);
         return await Task.Run(() => operation(effective), linked.Token).ConfigureAwait(false);
     }
     /// <summary>Simplifies substitutions first, then encloses the value within the requested absolute width.</summary>

@@ -39,7 +39,13 @@ public static class NumberFormatter
         if (rounding == RoundingMode.Floor && remainder.Sign < 0) return q - 1;
         if (rounding == RoundingMode.Ceiling && remainder.Sign > 0) return q + 1;
         var twice = 2 * BigInteger.Abs(remainder);
-        return rounding == RoundingMode.NearestEven && (twice > value.Denominator || twice == value.Denominator && !q.IsEven) ? q + value.Sign : q;
+        bool up = rounding switch
+        {
+            RoundingMode.NearestEven => twice > value.Denominator || twice == value.Denominator && !q.IsEven,
+            RoundingMode.NearestAwayFromZero => twice >= value.Denominator,
+            _ => false
+        };
+        return up ? q + value.Sign : q;
     }
     private static string Digits(BigInteger value, BigInteger radix, ComputationSession session, int minimumDigits = 1, bool trimEnd = false)
     {

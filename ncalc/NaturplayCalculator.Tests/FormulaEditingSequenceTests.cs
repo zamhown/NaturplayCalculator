@@ -42,7 +42,7 @@ namespace NaturplayCalculator.Tests
             {
                 var candidate = InputEditor.Insert(Session.Buffer, Caret.TextIndex - Session.ContentStart, 0, text);
                 var edit = native ? Session.ReplaceBuffer(candidate.Text, candidate.Caret) : Session.Insert(Caret.TextIndex, 0, text);
-                var exit = edit.ExitsFormulaScope ? Map.Move(Map.RowBoundary(Caret, true), 1).Geometry : null;
+                var exit = edit.ExitsFormulaScope ? Map.ParentScope(Session, Caret)?.Geometry : null;
                 Source = edit.Text;
                 Render();
                 Select(exit == null ? Map.AfterEdit(edit.Caret, Session.ContentStart, Session.ContentEnd) : Map.FromGeometry(exit));

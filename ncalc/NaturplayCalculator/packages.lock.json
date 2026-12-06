@@ -208,7 +208,8 @@
       "naturplaycalculator.core": {
         "type": "Project",
         "dependencies": {
-          "JsonParser": "[1.0.0, )"
+          "JsonParser": "[1.0.0, )",
+          "NaturplayMath": "[1.0.0, )"
         }
       },
       "naturplaycalculator.presentation": {
@@ -216,6 +217,30 @@
         "dependencies": {
           "Naturplay.Tex": "[1.0.0, )",
           "NaturplayCalculator.Core": "[1.0.0, )"
+        }
+      },
+      "naturplaymath": {
+        "type": "Project",
+        "dependencies": {
+          "NaturplayMath.Core": "[1.0.0, )",
+          "NaturplayMath.Numerics": "[1.0.0, )",
+          "NaturplayMath.Symbolics": "[1.0.0, )"
+        }
+      },
+      "naturplaymath.core": {
+        "type": "Project"
+      },
+      "naturplaymath.numerics": {
+        "type": "Project",
+        "dependencies": {
+          "NaturplayMath.Core": "[1.0.0, )",
+          "NaturplayMath.Symbolics": "[1.0.0, )"
+        }
+      },
+      "naturplaymath.symbolics": {
+        "type": "Project",
+        "dependencies": {
+          "NaturplayMath.Core": "[1.0.0, )"
         }
       }
     },

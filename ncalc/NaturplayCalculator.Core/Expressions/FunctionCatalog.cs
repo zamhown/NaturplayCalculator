@@ -14,7 +14,10 @@ namespace NaturplayCalculator.Expressions
             ["arcsin"]="arcsin", ["asin"]="arcsin", ["arccos"]="arccos", ["acos"]="arccos", ["arctan"]="arctan", ["atan"]="arctan",
             ["sinh"]="sinh", ["cosh"]="cosh", ["tanh"]="tanh", ["arsh"]="arsh", ["asinh"]="arsh", ["arch"]="arch", ["acosh"]="arch", ["arth"]="arth", ["atanh"]="arth",
             ["abs"]="Abs", ["ln"]="ln", ["lg"]="lg", ["fact"]="fact", ["dfact"]="dfact",
-            ["Ex"]="E", ["Dx"]="D", ["Cov"]="Cov", ["rho"]="rho", ["rank"]="rank"
+            ["Ex"]="E", ["Dx"]="D", ["Cov"]="Cov", ["rho"]="rho", ["rank"]="rank",
+            // Shared with the NaturplayMath Naturplay syntax.
+            ["exp"]="exp", ["log"]="log", ["det"]="det", ["floor"]="floor", ["ceil"]="ceil",
+            ["re"]="re", ["im"]="im", ["arg"]="arg", ["conj"]="conj"
         };
         internal static readonly string[] Tokens = names.Keys.OrderByDescending(name => name.Length).ToArray();
         internal static string Canonical(string name) => names[name];

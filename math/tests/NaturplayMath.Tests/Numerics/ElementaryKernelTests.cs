@@ -41,7 +41,7 @@ public class ElementaryKernelTests
             Assert.Equal(Rational.One, sine * sine + cosine * cosine);
             if (k % 2 == 0) Assert.True(sine.IsZero); else Assert.True(cosine.IsZero);
         }
-        Assert.Throws<DivideByZeroException>(() => (Expression.Pi / Expression.Integer(2)).Tan());
+        Assert.Equal(MathErrorCode.DivisionByZero, Assert.Throws<MathDomainException>(() => (Expression.Pi / Expression.Integer(2)).Tan()).Code);
     }
 
     [Fact]

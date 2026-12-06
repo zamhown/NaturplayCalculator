@@ -50,6 +50,12 @@ public sealed partial class MainView
             SelectFormulaCaret(caretMap.FromText(direction == VirtualKey.Left ? input.Text.Length : 0, preferRootScope: true));
             return;
         }
+        if (ActiveInput.SelectionLength > 0)
+        {
+            int edge = SelectionStart + (direction is VirtualKey.Right or VirtualKey.Down ? ActiveInput.SelectionLength : 0);
+            SelectFormulaCaret(caretMap.FromText(edge, preferRootScope: formulaEdit?.IsScoped != true));
+            return;
+        }
         var current = formulaEdit == null ? caretMap.FromText(input.SelectionStart, preferRootScope: true)
             : formulaCaret ?? caretMap.FromText(CaretPosition);
         var next = vertical ? caretMap.MoveVertical(current, direction == VirtualKey.Up ? -1 : 1)

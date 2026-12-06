@@ -87,6 +87,22 @@ namespace Naturplay.Tex
                 case TexKind.Glyph:
                     double glyphSize = size * (style == TexMathStyle.Display && "∑∏∫∬∮".Contains(node.Text) && node.Text.Length == 1 ? 1.45 : 1);
                     string glyphText = node.Text == "-" ? "−" : node.Text;
+                    if (glyphText == "□")
+                    {
+                        // An operand placeholder is outlined like the ink box of a digit, so a
+                        // template reads as a character cell rather than a wide em-square.
+                        var digit = metrics.Measure("0", glyphSize, TexFont.Roman);
+                        double stroke = glyphSize * 0.05, half = stroke / 2;
+                        double cellLeft = digit.InkLeft + half, cellRight = digit.InkRight - half, cellTop = half - digit.Ascent, cellBottom = -half;
+                        // The box stands exactly on the baseline, and a small right bearing keeps
+                        // a superscript or neighbouring box clear of it once both meet the pixel grid.
+                        box.Width = digit.Width + glyphSize * 0.12; box.Ascent = digit.Ascent; box.Descent = 0;
+                        box.Drawing.Add(new TexDrawCommand { Kind = TexDrawKind.Polyline, Text = glyphText, Font = TexFont.Roman, FontSize = glyphSize, Thickness = stroke,
+                            Bounds = new TexRect(digit.InkLeft, -digit.Ascent, digit.InkRight - digit.InkLeft, digit.Ascent),
+                            Points = new[] { new TexPoint(cellLeft, cellTop), new TexPoint(cellRight, cellTop), new TexPoint(cellRight, cellBottom),
+                                new TexPoint(cellLeft, cellBottom), new TexPoint(cellLeft, cellTop) } });
+                        break;
+                    }
                     var m = metrics.Measure(glyphText, glyphSize, font ?? node.Font);
                     box.Width = m.Width; box.Ascent = m.Ascent; box.Descent = m.Descent;
                     box.Drawing.Add(new TexDrawCommand { Kind = TexDrawKind.Glyph, Text = glyphText,

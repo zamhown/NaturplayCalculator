@@ -81,7 +81,13 @@ namespace NaturplayCalculator.Tests
         public void StoredSymbolicValuesCannotRecursivelyReferenceAnsOrPlaceholders(string invalid)
         {
             var json = SessionCodec.Write(new CalculatorSession { Answer = Exact("a") });
-            Assert.Throws<FormatException>(() => SessionCodec.Read(json.Replace("\"expression\":\"a\"", "\"expression\":\"" + invalid + "\"")));
+            string stored = "\\\"code\\\":\\\"a\\\"";
+            Assert.Contains(stored, json);
+            Assert.Throws<FormatException>(() => SessionCodec.Read(json.Replace(stored, "\\\"code\\\":\\\"" + invalid + "\\\"")));
+            // Version 3 sessions stored the expression code directly; the same rule applies when importing them.
+            string legacy = "{\"version\":3,\"mode\":\"Symbolic\",\"draftMode\":\"Symbolic\",\"draft\":\"\",\"answer\":{\"kind\":\"symbolic\",\"expression\":\"" + invalid
+                + "\",\"conditions\":[]},\"draftPreviousAnswer\":null,\"draftUseRadians\":true,\"draftIsSolved\":false,\"draftAnswer\":null,\"history\":[]}";
+            Assert.Throws<FormatException>(() => SessionCodec.Read(legacy));
         }
 
         [Fact]

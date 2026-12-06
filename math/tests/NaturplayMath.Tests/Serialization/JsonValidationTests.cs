@@ -74,16 +74,7 @@ public class JsonValidationTests
             var candidate = interval.DeepClone(); candidate[endpoint] = null;
             Assert.Throws<FormatException>(() => MathJson.DeserializeInterval(candidate.ToJsonString()));
         }
-        foreach (var (rows, columns) in new[] { (-1, 0), (0, -1), (2, 3) })
-        {
-            var matrix = new JsonObject { ["version"] = 1, ["type"] = "matrix", ["rows"] = rows, ["columns"] = columns, ["entries"] = new JsonArray() };
-            Assert.Throws<FormatException>(() => MathJson.DeserializeMatrix(matrix.ToJsonString()));
-        }
-        var empty = new ExpressionMatrix(new ComplexExpression[0, 3]);
-        var restored = MathJson.DeserializeMatrix(MathJson.Serialize(empty, new()), new());
-        Assert.Equal(0, restored.Rows); Assert.Equal(3, restored.Columns);
         Assert.Throws<ArgumentNullException>(() => MathJson.Serialize((Expression)null!));
         Assert.Throws<ArgumentNullException>(() => MathJson.Serialize((ComplexExpression)null!));
-        Assert.Throws<ArgumentNullException>(() => MathJson.Serialize((ExpressionMatrix)null!));
     }
 }

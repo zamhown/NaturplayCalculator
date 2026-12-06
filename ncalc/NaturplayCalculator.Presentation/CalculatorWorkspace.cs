@@ -50,7 +50,7 @@ namespace NaturplayCalculator.Presentation
                 return decimalResult ?? Result;
             }
         }
-        public bool IsDecimalResult => Result?.Numeric != null || showDecimalResult;
+        public bool IsDecimalResult => Result?.Mode == CalculationMode.Numeric || showDecimalResult;
         public bool CanToggleResultFormat
         {
             get

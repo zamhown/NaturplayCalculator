@@ -96,7 +96,7 @@ public class SymbolicTests
     {
         Assert.Throws<MathDomainException>(() => N(-1).Sqrt()); Assert.Throws<MathDomainException>(() => N(0).Ln());
         Assert.Throws<MathDomainException>(() => N(-1).Ln()); Assert.Throws<MathDomainException>(() => N(0).Pow(0));
-        Assert.Throws<DivideByZeroException>(() => N(1) / N(0));
+        Assert.Equal(MathErrorCode.DivisionByZero, Assert.Throws<MathDomainException>(() => N(1) / N(0)).Code);
         Assert.Throws<UnboundSymbolException>(() => Expression.Symbol("x").Approximate(3));
         Assert.Throws<ArgumentException>(() => Expression.Symbol("x + 1"));
     }

@@ -4,13 +4,19 @@ using JsonParser;
 using NaturplayCalculator.Model;
 using NaturplayCalculator.Expressions;
 using System.Linq;
+using System.Collections.Generic;
+using NaturplayMath.Serialization;
+using MathEngine = NaturplayMath.Calculation.MathEngine;
+using NumericFormat = NaturplayMath.Formatting.NumericFormat;
+using Exact = NaturplayMath.Symbolics.MathValue;
 
 namespace NaturplayCalculator.History
 {
     public static class SessionCodec
     {
-        public const int Version = 3;
+        public const int Version = 4;
         public const int MaxFileLength = 16 * 1024 * 1024;
+        private static readonly NumericFormat Digits = new NumericFormat(15);
 
         public static string Write(CalculatorSession session)
         {
@@ -48,17 +54,18 @@ namespace NaturplayCalculator.History
         {
             var root = JSON.Parse(text, MaxFileLength) as JsonObject ?? throw new FormatException("Invalid session.");
             double version = Number(root, "version");
-            if (version != 2 && version != Version) throw new FormatException("Unsupported session version.");
+            if (version != 2 && version != 3 && version != Version) throw new FormatException("Unsupported session version.");
+            Func<JsonElement, CalculationValue> read = version == Version ? (Func<JsonElement, CalculationValue>)ReadExact : ReadValue;
             var session = new CalculatorSession
             {
                 Mode = version == 2 ? CalculationMode.Numeric : ReadMode(root, "mode"),
                 DraftMode = version == 2 ? CalculationMode.Numeric : ReadMode(root, "draftMode"),
                 Draft = Text(root, "draft"),
-                Answer = ReadValue(root.GetValue("answer")) ?? new MathValue(0),
-                DraftPreviousAnswer = ReadValue(root.GetValue("draftPreviousAnswer")) ?? new MathValue(0),
+                Answer = read(root.GetValue("answer")) ?? new MathValue(0),
+                DraftPreviousAnswer = read(root.GetValue("draftPreviousAnswer")) ?? new MathValue(0),
                 DraftUseRadians = Boolean(root, "draftUseRadians"),
                 DraftIsSolved = Boolean(root, "draftIsSolved"),
-                DraftAnswer = ReadValue(root.GetValue("draftAnswer"))
+                DraftAnswer = read(root.GetValue("draftAnswer"))
             };
             var history = root.GetValue("history") as JsonArray ?? throw new FormatException("Missing history.");
             if (history.Elements.Count > CalculatorSession.MaxHistory) throw new FormatException("Too many history entries.");
@@ -69,7 +76,7 @@ namespace NaturplayCalculator.History
                 {
                     Input = Text(item, "input"), Kind = Text(item, "kind"),
                     Mode = version == 2 ? CalculationMode.Numeric : ReadMode(item, "mode"),
-                    Answer = ReadValue(item.GetValue("answer")), PreviousAnswer = ReadValue(item.GetValue("previousAnswer")),
+                    Answer = read(item.GetValue("answer")), PreviousAnswer = read(item.GetValue("previousAnswer")),
                     UseRadians = Boolean(item, "useRadians"),
                     CreatedAt = DateTimeOffset.Parse(Text(item, "createdAt"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)
                 };
@@ -80,26 +87,32 @@ namespace NaturplayCalculator.History
             return session;
         }
 
+        // Version 4 stores the exact value (NaturplayMath JSON with its conditions) and how it is shown.
+        // Decimals are recomputed from the exact value; displayed digits are never stored as the value.
         private static JsonElement WriteValue(CalculationValue value)
         {
             if (value == null) return new JsonValue(null);
-            if (value.Numeric != null)
-            {
-                var numeric = WriteNumeric(value.Numeric);
-                if (value.Conditions.Count > 0 && numeric is JsonObject number)
-                {
-                    var constraints = new JsonArray(); foreach (string condition in value.Conditions) constraints.Push(condition);
-                    number.Add("conditions", constraints);
-                }
-                return numeric;
-            }
             var result = new JsonObject();
-            result.Add("kind", "symbolic"); result.Add("expression", value.Code);
-            var conditions = new JsonArray(); foreach (string condition in value.Conditions) conditions.Push(condition);
-            result.Add("conditions", conditions);
+            result.Add("mode", value.Mode.ToString());
+            result.Add("exact", MathJson.Serialize(value.Exact));
             return result;
         }
 
+        private static CalculationValue ReadExact(JsonElement element)
+        {
+            if (element is JsonValue empty && empty.Type == JsonDataType.Null) return null;
+            var obj = element as JsonObject ?? throw new FormatException("Invalid stored value.");
+            var mode = ReadMode(obj, "mode");
+            Exact exact;
+            try { exact = MathJson.DeserializeValue(Text(obj, "exact")); }
+            catch (Exception error) when (error is NaturplayMath.Exceptions.MathException || error is System.Text.Json.JsonException || error is KeyNotFoundException || error is InvalidOperationException)
+            { throw new FormatException("Invalid stored value.", error); }
+            if (mode == CalculationMode.Symbolic || !exact.IsConstant) return CalculationValue.FromExact(exact);
+            try { return CalculationValue.FromDecimal(exact, MathEngine.Approximate(exact, Digits)); }
+            catch (NaturplayMath.Exceptions.MathException) { return CalculationValue.FromExact(exact); }
+        }
+
+        // Versions 2 and 3 stored doubles and exact expression code; both are read as exact values.
         private static CalculationValue ReadValue(JsonElement value)
         {
             if (value is JsonValue empty && empty.Type == JsonDataType.Null) return null;

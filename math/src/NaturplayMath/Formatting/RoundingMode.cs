@@ -1,3 +1,4 @@
 namespace NaturplayMath.Formatting;
 
-public enum RoundingMode { TowardZero, Floor, Ceiling, NearestEven }
+/// <summary>NearestAwayFromZero is the calculator's usual half-up rounding of magnitudes.</summary>
+public enum RoundingMode { TowardZero, Floor, Ceiling, NearestEven, NearestAwayFromZero }

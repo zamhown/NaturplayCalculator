@@ -52,6 +52,30 @@ artifacts/mpfr-reference/Scripts/python math/tools/verify-benchmark.py artifacts
 
 Linux/macOS 的 Python 路径为 `artifacts/mpfr-reference/bin/python`。工具必须确认独立上下界得到同一字符串，再逐位比对并写出 `.verification.json`；仅比较前缀或散列不构成独立求值校验。
 
+## 计算器引擎改造（2026-11-28）
+
+本轮把库改造成计算器的运算引擎：Naturplay 与 TeX 两种输入、规范 MathValue 代数、条件、认证有效数字、错误码与源码区间、MathValue 的 MathJson。环境为 macOS（Apple Silicon），.NET SDK 10.0.403，Release。
+
+- `./math/tools/test-coverage.ps1`（未使用 `-MeasureOnly`）：963 项测试全部通过，无跳过；四个生产程序集行覆盖率 **3777/3777（100%）**，分支覆盖率 **5181/5181（100%）**。
+- `dotnet build math/NaturplayMath.sln -c Release`：0 警告、0 错误；示例程序运行通过。
+- 与原应用对照：从应用测试（CalculationTests、SymbolicTests、AlgebraTests、SymbolicIntegrationTests、CasioDisplayAndErrorTests、ImplicitMultiplicationTests）提取 158 个输入，在弧度与角度两种设置、数值与符号两种模式下分别用原引擎和新引擎计算。结果文本相同或数值一致（含变量时代入同一组有理数比较），两边都报错时错误类别对应；唯一差异是 `171!`：原引擎因 double 溢出报错，新引擎给出 `1.24101807021767E309`。对照程序是临时工具，未加入仓库。
+- 原阻塞用例实测：`9^9^9` 数值模式 14 ms 报 CalculationLimit、符号模式 4 ms 得精确 `9^387420489`；`1.000001^100000` 2 ms；`(1+1/1000000)^1000000` 2.5 ms 得 `2.71828046931938`（原引擎的 double 结果 `2.7182804690957534` 第 10 位已错）；32×32 有理数矩阵求逆 143 ms（原引擎超限）、16×16 19 ms；`2^100000` 17 ms。
+
+测试先行发现并修复的问题包括：分母非常数时 `TryGetRational`／`TryGetGaussian` 只看分子，导致 `1/(ln(2)+ln(3)-ln(6))` 被显示为 1；线性代码把 `(n!)!` 写成 `n!!`、把转置的转置或转置的阶乘写成会被重新解析为幂的形式；单项式幂对系数 ±1 也做位数检查，导致 `x^100000` 误报超限；根式的高次幂在检查规模前先展开。
+
+本轮未执行：远程三系统 CI、NativeAOT 发布、百万位基准（数值内核未改动）、主程序接入与界面验收。
+
+## 计算器切换到 NaturplayMath（2026-11-28）
+
+`ncalc/NaturplayCalculator.Core` 引用 NaturplayMath，`CalculationEngine` 改由 `MathEngine` 求值；旧的数值／符号求值管线（NumericDomain、SymbolicDomain、ExpressionEvaluation、Core/Symbolics）已删除，WinUI 仍在使用的旧 Model 类型保留。
+
+- 应用测试 `dotnet test ncalc/NaturplayCalculator.Tests -c Release`：1265 项全部通过（切换前基线 1244 项，新增 21 项引擎测试；有意变化的 3 处用例已更新：超大整数幂保留为精确幂、1×1 矩阵幂为标量、会话格式为版本 4）。
+- 本库 `./math/tools/test-coverage.ps1`：970 项测试全部通过，行覆盖率 **3782/3782**、分支覆盖率 **5191/5191**（100%）；四个生产程序集启用 `IsAotCompatible`，裁剪与 AOT 分析 0 警告。
+- 锁定还原（`--locked-mode` 或默认锁定）：math 解决方案、应用测试、Desktop（含 `-r osx-arm64`）、AotSmoke、WinUI（`-p:Platform=x64 -p:EnableWindowsTargeting=true`）均通过；锁文件只新增 NaturplayMath 项目项和已在使用的 ILLink 10.0.14，math 库新增 osx-arm64／osx-x64 锁文件。
+- `dotnet build ncalc/NaturplayCalculator.Desktop -c Release`：0 警告、0 错误。`./scripts/check-aot.ps1 -RuntimeIdentifier osx-arm64`：Native AOT 冒烟通过（计算、历史、JSON、TeX、光标映射）。
+
+未执行：WinUI 宿主的构建、MSIX 打包与界面验收（需要 Windows），macOS 应用的界面验收，远程 CI。
+
 ## 常规回归
 
 2026-11-15 统一入口与符号架构改造后，504 项测试全部通过，无跳过；四个生产程序集的行覆盖率为 **2480/2480（100%）**，分支覆盖率为 **2974/2974（100%）**。统计来自 Release 构建的 Coverlet 10.1.0 报告，保留自动属性覆盖，没有按源文件、方法或属性排除生产代码。

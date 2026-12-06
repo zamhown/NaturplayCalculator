@@ -23,10 +23,10 @@ internal sealed class ExpressionTextBox : TextBox
         // is Center. Center the child itself; the delete button already is.
         if (GetTemplateChild("ContentElement") is ScrollViewer content)
         {
-            content.VerticalContentAlignment = VerticalAlignment.Center;
+            content.VerticalContentAlignment = AcceptsReturn ? VerticalAlignment.Top : VerticalAlignment.Center;
             if (content.Content is TextBlock text)
             {
-                text.VerticalAlignment = VerticalAlignment.Center;
+                text.VerticalAlignment = AcceptsReturn ? VerticalAlignment.Top : VerticalAlignment.Center;
                 // Use the cap-height top while retaining the full descender
                 // space for parentheses and commas. The baseline stays stable
                 // while editing, and caret/selection use the same line metrics.
@@ -35,7 +35,7 @@ internal sealed class ExpressionTextBox : TextBox
         }
         if (GetTemplateChild("PlaceholderTextContentPresenter") is TextBlock placeholder)
         {
-            placeholder.VerticalAlignment = VerticalAlignment.Center;
+            placeholder.VerticalAlignment = AcceptsReturn ? VerticalAlignment.Top : VerticalAlignment.Center;
             placeholder.TextLineBounds = TextLineBounds.TrimToCapHeight;
         }
     }

@@ -19,7 +19,7 @@ public readonly struct Rational : IEquatable<Rational>, IComparable<Rational>
     public Rational(BigInteger numerator) : this(numerator, BigInteger.One) { }
     public Rational(BigInteger numerator, BigInteger denominator)
     {
-        if (denominator.IsZero) throw new DivideByZeroException();
+        if (denominator.IsZero) throw new MathDomainException(MathErrorCode.DivisionByZero, "Division by zero is undefined.");
         if (denominator.Sign < 0) { numerator = -numerator; denominator = -denominator; }
         var gcd = BigInteger.GreatestCommonDivisor(numerator, denominator);
         Numerator = numerator / gcd;

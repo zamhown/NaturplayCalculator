@@ -1,6 +1,6 @@
 namespace NaturplayMath.Exceptions;
 
-public sealed class CalculationBudgetExceededException : Exception
+public sealed class CalculationBudgetExceededException : MathException
 {
-    public CalculationBudgetExceededException() : base("The requested operation budget was exhausted.") { }
+    public CalculationBudgetExceededException() : base(MathErrorCode.CalculationLimit, "The requested operation budget was exhausted.") { }
 }

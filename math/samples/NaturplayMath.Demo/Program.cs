@@ -25,21 +25,16 @@ Console.WriteLine($"Certified decimal: {result.Text}");
 Console.WriteLine($"Same exact expression, hexadecimal: {CalculationEngine.Calculate(result.Expression, new(new NumberFormat(32, 16))).Text}");
 Console.WriteLine($"Principal complex square root: {(await CalculationEngine.CalculateComplexAsync("sqrt(-1)")).Text}");
 Console.WriteLine($"Lossless JSON: {result.Expression == MathJson.DeserializeExpression(MathJson.Serialize(result.Expression))}");
-var matrix = ExpressionMatrix.FromRationals(new Rational[,] { { new(1), new(2) }, { new(3), new(4) } });
-Console.WriteLine($"Exact determinant: {ExpressionFormatter.Format(matrix.Determinant().Real)}");
-
-// The workbench API retains unevaluated calls and supports scalars and matrices uniformly.
-var document = MathEngine.Parse("sin30[degrees]", new(syntax: InputSyntax.Calculator, angleUnit: AngleUnit.Degrees));
-var exact = MathEngine.Evaluate(document);
-Console.WriteLine($"Calculator input: {MathExpressionFormatter.Format(exact.Value)}");
-var expanded = MathEngine.Evaluate("expand((x+1)^2)", new(maxSteps: 8));
-Console.WriteLine($"Symbolic expansion: {MathExpressionFormatter.Format(expanded.Value)}");
-Console.WriteLine($"Polynomial cancellation: {ExpressionFormatter.Format(ExpressionParser.Parse("(x^2-1)/(x-1)").Cancel("x"))}");
-var saved = MathJson.Serialize(MathEngine.Evaluate("matrix(row(1,2),row(3,4))").Value);
-var restored = MathJson.DeserializeMathExpression(saved);
-var determinant = MathEngine.Evaluate(MathExpression.Call("det", restored)).Value;
-if (determinant.Scalar != ComplexExpression.Integer(-2)) throw new InvalidOperationException("Exact matrix round-trip failed.");
-Console.WriteLine($"Unified exact result: {MathExpressionFormatter.ToTeX(restored)}");
-var certified = await MathEngine.CalculateAsync("ln(sin(1))", new(40));
-await MathEngine.WriteAsync(certified, Console.Out);
-Console.WriteLine();
+// The calculator engine: Naturplay or TeX input, exact symbolic values and certified decimals.
+var symbolic = new EvaluationOptions { Mode = CalculationMode.Symbolic };
+Console.WriteLine($"Exact simplification: {MathEngine.Evaluate("(a+b)c+bc", symbolic).Text}");
+var degrees = MathEngine.Evaluate("sin30[degrees]", symbolic with { AngleUnit = AngleUnit.Degrees });
+Console.WriteLine($"Degree input: {degrees.Text}, comment: {degrees.Comments[0]}");
+var cancelled = MathEngine.Evaluate("(x^2-1)/(x-1)", symbolic);
+Console.WriteLine($"Cancellation keeps its condition: {cancelled.Text} where {cancelled.Conditions[0]}");
+var tex = MathEngine.Evaluate(@"\begin{vmatrix}1&2\\3&4\end{vmatrix}+\frac{1}{2}", symbolic with { Syntax = InputSyntax.Tex });
+Console.WriteLine($"TeX input: {tex.Text}; TeX output: {tex.Tex}");
+var numeric = MathEngine.Evaluate("(1+1/1000000)^1000000", new() { Format = new(20) });
+Console.WriteLine($"Certified significant digits: {numeric.Text}");
+var answer = MathEngine.Evaluate("sqrt(8)", symbolic).Value;
+Console.WriteLine($"Exact Ans in numeric mode: {MathEngine.Evaluate("Ans^2", new() { PreviousAnswer = answer }).Text}");

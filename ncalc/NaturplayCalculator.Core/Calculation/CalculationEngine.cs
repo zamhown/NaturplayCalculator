@@ -1,8 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using NaturplayCalculator.Expressions;
-using NaturplayCalculator.Symbolics;
+using NaturplayMath.Calculation;
+using NaturplayMath.Computation;
+using AngleUnit = NaturplayMath.Text.AngleUnit;
+using NumericFormat = NaturplayMath.Formatting.NumericFormat;
 
 namespace NaturplayCalculator.Model
 {
@@ -16,55 +20,57 @@ namespace NaturplayCalculator.Model
         public IReadOnlyList<string> Comments { get; internal set; }
     }
 
+    /// <summary>
+    /// Evaluates calculator input with the NaturplayMath engine. The input tree, comments and syntax errors come
+    /// from the application parser that the editor shares; values, steps, conditions and other errors come from
+    /// NaturplayMath, which parses the same Naturplay syntax.
+    /// </summary>
     public sealed class CalculationEngine
     {
+        // NaturplayMath checks its budget at finer granularity than the former evaluator.
+        private const int OperationScale = 16;
+        private static readonly NumericFormat Digits = new NumericFormat(15);
+
         public CalculationResult Evaluate(string input, CalculationOptions options = null, CancellationToken cancellationToken = default(CancellationToken))
         {
             options = options ?? new CalculationOptions();
             if (options.MaxOperations < 1 || options.MaxSteps < 0 || options.MaxSteps > 128 || options.Timeout <= TimeSpan.Zero || !Enum.IsDefined(typeof(CalculationMode), options.Mode))
                 throw new ArgumentOutOfRangeException(nameof(options));
-            using (var context = new CalculationContext(options, cancellationToken))
+            cancellationToken.ThrowIfCancellationRequested();
+            ExpressionLimits.Validate(input);
+            var parsed = new ExpressionParser().Parse(input);
+            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
-                CalculationContext.Check();
-                ExpressionLimits.Validate(input);
-                var parsed = new ExpressionParser().Parse(input);
-                int maxSteps = options.CaptureSteps ? options.MaxSteps : 0;
-                if (options.Mode == CalculationMode.Symbolic)
+                limit.CancelAfter(options.Timeout);
+                var engineOptions = new EvaluationOptions
                 {
-                    var domain = new SymbolicDomain(options);
-                    var evaluation = new ExpressionEvaluation<ExpressionNode>(domain, parsed.Root, maxSteps);
-                    var answer = evaluation.Evaluate();
-                    return new CalculationResult { Expression = parsed.Root, Value = CalculationValue.FromSymbolic(answer, domain.Conditions), Steps = evaluation.Steps, Comments = parsed.Comments };
-                }
-                else
+                    Mode = options.Mode == CalculationMode.Symbolic ? NaturplayMath.Calculation.CalculationMode.Symbolic : NaturplayMath.Calculation.CalculationMode.Numeric,
+                    AngleUnit = options.UseRadians ? AngleUnit.Radians : AngleUnit.Degrees,
+                    PreviousAnswer = options.PreviousAnswer?.Exact ?? NaturplayBridge.Zero,
+                    Variables = options.Variables?.ToDictionary(pair => pair.Key, pair => NaturplayBridge.ToExact(pair.Value), StringComparer.Ordinal),
+                    MaxSteps = options.CaptureSteps ? options.MaxSteps : 0,
+                    Format = Digits
+                };
+                try
                 {
-                    var domain = new NumericDomain(options);
-                    var evaluation = new ExpressionEvaluation<MathValue>(domain, parsed.Root, maxSteps);
-                    var answer = evaluation.Evaluate();
-                    RequireNumericAnswer(answer);
-                    return new CalculationResult { Expression = parsed.Root, Value = CalculationValue.FromNumeric(answer, domain.Conditions), Steps = evaluation.Steps, Comments = parsed.Comments };
+                    var context = new ComputationContext(limit.Token, (int)Math.Min(int.MaxValue, (long)options.MaxOperations * OperationScale));
+                    var result = MathEngine.Evaluate(input, engineOptions, context);
+                    var value = result.Approximation == null ? CalculationValue.FromExact(result.Value) : CalculationValue.FromDecimal(result.Value, result.Approximation);
+                    var steps = new List<ExpressionNode>();
+                    foreach (var step in result.Steps)
+                    {
+                        // A snapshot the editor parser cannot read is skipped rather than shown approximately.
+                        try { steps.Add(new ExpressionParser().ParseStoredResult(step.Code).Root); }
+                        catch (MathException) { }
+                    }
+                    return new CalculationResult { Expression = parsed.Root, Value = value, Steps = steps.AsReadOnly(), Comments = parsed.Comments };
                 }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    throw new MathException(CalculationResources.GetString("calculation_limit"));
+                }
+                catch (NaturplayMath.Exceptions.MathException error) { throw NaturplayBridge.Translate(error); }
             }
-        }
-
-        private static void RequireNumericAnswer(MathValue value)
-        {
-            if (value.IsNull) throw new MathException(CalculationResources.GetString("error_22"));
-            if (!value.IsMatrix)
-            {
-                NumericText.RequireFinite(value.Cmx.Re);
-                NumericText.RequireFinite(value.Cmx.Im);
-                return;
-            }
-            if (value.Mtr.n == 0 || value.Mtr.m == 0) throw new MathException(CalculationResources.GetString("error_22"));
-            for (int row = 0; row < value.Mtr.n; row++)
-                for (int column = 0; column < value.Mtr.m; column++)
-                {
-                    CalculationContext.Check();
-                    var entry = value.Mtr[row][column].Value;
-                    if (entry.IsMatrix) throw new MathException(CalculationResources.GetString("error_16"));
-                    RequireNumericAnswer(entry);
-                }
         }
     }
 

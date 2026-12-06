@@ -4,10 +4,9 @@
 
 ~~~mermaid
 flowchart LR
-    Input[文本 / 类型化 API] --> Term[不可变 MathExpression 调用树]
-    Term --> Exact[精确标量 / 矩阵 / 未求值调用]
-    Exact --> Simplify[精确化简与定义域]
-    Simplify --> Kernel[BigInteger 定点区间求值]
+    Input[Naturplay / TeX 文本] --> Syntax[带源码区间的 SyntaxNode]
+    Syntax --> Exact[规范 MathValue：标量 / 矩阵 + 条件]
+    Exact --> Kernel[BigInteger 定点复区间求值]
     Kernel --> Certify[检查最终误差界]
     Certify --> Format[两端舍入一致的显示]
     Certify -->|不足| Kernel
@@ -21,9 +20,9 @@ flowchart LR
 | 项目 | 负责的内容 | 项目依赖 |
 | --- | --- | --- |
 | Core | Rational、RealInterval、整数／组合数算法、计算会话、基础异常 | 无 |
-| Symbolics | 通用 MathExpression、规范实／复表达式、定义域、显式变换、矩阵与统计 | Core |
+| Symbolics | 规范 Scalar／MathValue 代数、Condition、计算器函数与矩阵／统计语义；规范实／复表达式与显式变换 | Core |
 | Numerics | BinaryInterval、初等函数内核、误差目标、认证求值、异步数值入口 | Core、Symbolics |
-| NaturplayMath | 双输入前端、MathEngine 统一流程、格式、JSON；独立实／复数进阶入口 | 三个数学模块 |
+| NaturplayMath | Naturplay／TeX 解析、MathEngine、展示（文本／代码／TeX）、认证有效数字、JSON；实／复数进阶入口 | 三个数学模块 |
 
 四个编译单元协同维护。使用方通常只引用入口项目；单纯分数算术可只引用 Core。通过项目依赖和测试防止反向引用。受控的 InternalsVisibleTo 允许下游访问不可变节点和共享会话，不公开任意构造非法 AST 的入口。
 
@@ -35,11 +34,13 @@ RealInterval 保存精确分数端点。误差传播支持四则、绝对值和�
 
 ### 符号层
 
-MathExpression 表示 Scalar、Matrix、Symbol、Call 四种不可变项。参数数组复制后只读，矩阵保留维度；调用不在构造时求值，未知函数及尚未判定的秩可以继续参与表达式组合。Rewrite 提供受取消和操作预算控制的自底向上重写，不暴露可变内部节点。
+计算器值是 `MathValue`：一个 `Scalar` 或 `Scalar` 矩阵，加上不可变的 `Condition` 集合。`Scalar` 是复数域上的规范形式：分子为展开的多项式，分母为本原多项式且首项系数为正；单项式由排序的原子与机器整数次幂组成，系数是 Rational。原子包括有理数精确幂、无平方因子的根式、`π`、`e`、`i`、实变量和函数调用（参数本身是 MathValue）。规范化在乘法中应用 `i²=-1`、`√a·√b=√(ab)`、`√P²=P` 和实值 `|v|²=v²`；除法约去公共单项式、做精确多项式除法、对单变量情形约去多项式 GCD，并有理化单项根式分母和共轭积为常数的二项式分母。规范形式相同即结构相等，`Key` 只用于内部哈希。
 
-Expression 是已规范化的实标量表达式。MathExpression 保留操作和参数，适合程序构建、函数扩展与符号工作流；Expression 负责已有精确规则、定义域和高精度求值。复数或矩阵变量应在 MathExpression／解析文档阶段绑定；降为 Expression 后的变量是实数，后续代入必须遵守数域。原解析文档可以重复用于不同绑定。
+函数语义由 ValueAlgebra 集中实现：常数取复数主值，含变量的实函数记录实定义域条件（用户选定的“常数主值、变量实函数”）；奇次 `yroot` 对实参数是实根；三角特殊角（π/12 的整数倍）、反三角特值、`e^(rπi)`、`ln(e^x)`、`sin(arcsin x)` 等精确化简。矩阵乘积、`A±cI`、1×1 乘积退化、`Abs(矩阵)` 为行列式、共轭统计也在这里。Gaussian 有理数矩阵用分数消元，含符号的行列式和伴随矩阵用 Berkowitz 递推，因此只产生真实的 `det ≠ 0` 条件。`ExactBitLimit` 和 `TermLimit` 在运算前估计结果规模，超限时报 CalculationLimit 或把大整数幂保留为精确原子。
 
-Expression 包含不可变根节点和单独保留的定义域条件。工厂自动合并常量、同类项和幂，化简根式、常见三角特值与恒等式。默认不展开所有乘积，以免表达式规模指数增长。
+Condition 有 NonZero、Range、NonNegativeInteger、DoubleFactorialDomain 和 Integer。可由精确有理值判定的条件立即判定，违反时报对应错误码；含变量的条件随值保存。`s ≠ 0` 与 `-s ≠ 0` 合并为同一条件，单项式的非零条件拆为各因子非零。常数条件在入口层用认证区间判定，无法判定的保留。
+
+规范实表达式 `Expression` / `ComplexExpression` 继续服务进阶实／复数入口和任意进制输出。Expression 包含不可变根节点和单独保留的定义域条件。工厂自动合并常量、同类项和幂，化简根式、常见三角特值与恒等式。默认不展开所有乘积，以免表达式规模指数增长。
 
 显式 Expand 展开乘积与正整数幂；Cancel(variable) 对 Q(variable) 中的有理函数做多项式 GCD 约分，并保留原定义域；SimplifyRadicals 提取平方因子，试除因子最多到 1000 后做精确平方检查，未分解的部分保持符号。所有变换接受计算预算。Head、Arguments、SymbolName、ConstantValue、IntegerExponent 和 FreeSymbols 提供只读检查；FreeSymbols 包含仅存在于定义域中的变量。
 
@@ -49,9 +50,7 @@ Expression 包含不可变根节点和单独保留的定义域条件。工厂自
 
 ComplexExpression 用两个实表达式表示笛卡尔坐标，两个分量都携带整个复表达式的定义域。基本算术保持精确；初等函数归约到实数内核、主辐角、主平方根和复幂节点。一般复幂节点单独处理零底数，避免先展开 log 后错误排除零底数、正实指数的合法幂值。
 
-矩阵存储复表达式。行列式使用无除法的特征多项式递推，不因选择符号枢轴而添加虚假的非零条件。逆使用伴随矩阵与行列式，保留真实的 det != 0 条件。底层秩要求证明每个零判定；统一符号入口保留未确定的 rank 调用，数值阶段再调用认证零判定。标量加矩阵不隐式解释成加单位阵，1×1 矩阵不自动退化为标量，行列式明确使用 det。
-
-统计使用精确表达式累加，不因巨大偏移丢失方差。Covariance(x,y) 对第二项取共轭，Variance(x) 因此是模平方的均值；总体与样本方差明确区分。这与 [NumPy 的复数方差定义](https://numpy.org/doc/stable/reference/generated/numpy.var.html) 相同，不沿用旧应用的非共轭复矩约定。
+统计使用精确累加，不因巨大偏移丢失方差。协方差对第二行取共轭，方差因此是模平方的均值，与 [NumPy 的复数方差定义](https://numpy.org/doc/stable/reference/generated/numpy.var.html) 相同，不沿用旧应用的非共轭复矩约定。
 
 结构相等不等于任意数学等价。内部规范键目前是字符串，极大型符号树会有额外内存开销；后续可在不更改公共数值语义的情况下换成节点索引。
 
@@ -65,11 +64,11 @@ ComplexExpression 用两个实表达式表示笛卡尔坐标，两个分量都�
 
 ### 入口层
 
-MathEngine.Parse 建立 MathDocument，保留源文本、注释和解析设置，除精确字面量外不执行数学运算，`1/0` 可以先解析再在求值时报错。规范语法保留命名变量、要求显式乘法；计算器语法支持单字母连乘、简写函数、根号、矩阵和注释。两者共用解析器，通过不同的运算域分别生成标量表达式或通用调用树。
+MathEngine.Parse 建立 MathDocument，保存源文本、语法、SyntaxNode 树和注释。Naturplay 解析器移植计算器的词法与优先级；TeX 解析器读取同一棵树的标准 TeX 形式。两者都先检查长度、括号深度和矩阵尺寸。
 
-自然输入与规范表达式分层参考 [SymPy 可选解析变换](https://docs.sympy.org/latest/modules/parsing.html#parsing-transformations-reference)。角度调用在新前端转成含精确 π／180 的弧度调用；MathExpression 不依赖后续 UI 设置。大进制数字使用 radix(base, quotedDigits) 明确标识，注释不参与数学值的身份。
+MathEngine.Evaluate 在同一个计算会话内遍历语法树。角度模式下 `sin` 等的参数乘以精确的 π/180，反函数结果再换回角度；`Ans` 和变量绑定精确值及其条件；数值模式拒绝未赋值的符号。异常沿树向上冒泡时由最内层节点附加源码区间（除法指向分母，函数指向参数）。可选步骤在每次规约后记录整式快照：已求值子树显示为其值，数值模式显示认证小数，无法认证的中间值保持精确形式。
 
-MathEngine.Evaluate 执行精确运算，返回 MathResult，包含值、可选的有界步骤轨迹和注释；未知函数保持 Call，已知函数即使参数尚未求值也检查参数个数。Approximate 单独生成认证数值，CalculateAsync 提供一站式调用。嵌套秩判定调用数值核心，不提前发出 Completed；整个统一调用只发布一个最终完成事件。变量字典在异步启动前快照。
+展示层把规范形式转成展示树，再写成三种文本：可重新解析的 Naturplay 代码（显式 `*`）、显示文本（安全时省略乘号，避免字母拼成函数名）和 TeX。测试要求三种写法都解析回同一个值。Approximator 在区间求值上循环细化，直到上下界舍入到同样的有效数字；复数两部分独立认证。
 
 ExpressionParser 共用一套词法／优先级逻辑，通过实数和复数运算域构造相应表达式。输入字面量不读取显示精度。弧度／角度转换使用精确 π 和 180，显式 rad 函数绕过角度设置。
 
@@ -79,7 +78,7 @@ CalculationEngine 协调完整流程。在同一内部会话内进行解析、�
 
 ComputationContext 可重复使用且默认每次调用独立；内部 bound copy 只在当前同步任务内共享 ComputationSession。进度为实际阶段、局部工作量、工作位数、检查点和耗时。同步回调需保持轻量，UI 可以传入 Progress<T>。
 
-MathJson 用版本化对象存储表达式、条件、复数、矩阵、区间及通用调用树；数学整数编码为十进制字符串。当前 JSON 结构深度上限为 256，属于协议资源限制。MathExpressionFormatter 负责文本／TeX 展示；无损复制和历史使用 MathJson，不能重新解析展示文本来恢复条件。
+MathJson 用版本化对象存储 MathValue（Naturplay 代码与结构化条件）、表达式、复数和区间；数学整数编码为十进制字符串。当前 JSON 结构深度上限为 256，属于协议资源限制。显示文本不是存储协议，不能重新解析展示文本来恢复条件。
 
 ## 明确边界
 
@@ -87,10 +86,10 @@ MathJson 用版本化对象存储表达式、条件、复数、矩阵、区间�
 - 精度没有人为数字上限，但受内存、时间和运行时容器上限约束。单次 BigInteger 操作不能被中途取消。
 - 不保证任意符号等式、奇点和分支边界都能在有限资源内判定。区间无法认证时返回异常，不返回猜测数字。
 - 分块输出面向已认证文本，目前不是无缓存的逐位生成器。
-- 本次库独立交付，未替换 NaturplayCalculator 原有 UI 和计算引擎。矩阵 UI、历史记录和 TeX 编辑仍由应用负责。
+- 计算器应用通过 `CalculationEngine` 使用此引擎：精确 MathValue 作为结果、Ans 和历史的值，数值显示为认证小数；输入树、预览、光标映射和结果的 TeX 排版仍由应用的 `ExpressionNode` 完成（结果按 Naturplay 代码重新解析）。WinUI 宿主未在本机构建。
 
 ## 扩展与测试
 
-新增函数必须同时覆盖节点构造、精确规则、定义域、代入、JSON、显示、区间算法和参考测试。新增数域使用组合关系，不把复数、矩阵塞进 Rational 的继承体系。
+新增计算器函数必须同时覆盖两种语法的解析、精确规则、定义域条件、三种写法的往返、区间算法和独立参考测试。新增数域使用组合关系，不把复数、矩阵塞进 Rational 的继承体系。
 
 [测试](../tests/NaturplayMath.Tests/)验证数学性质与外部契约；[Demo](../samples/NaturplayMath.Demo/)演示公开 API；[Benchmarks](../samples/NaturplayMath.Benchmarks/)负责高精度实际输出；[MPFR 校验工具](../tools/verify-benchmark.py)仅用于独立开发验收，不是库运行依赖。

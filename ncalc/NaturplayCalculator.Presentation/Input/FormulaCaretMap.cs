@@ -11,6 +11,7 @@ namespace NaturplayCalculator.Input
     /// retains its TeX row and offset even when several slots map to the same text index.</summary>
     public sealed class FormulaCaretSlot
     {
+        internal string Source { get; set; }
         public TexCaretStop Geometry { get; internal set; }
         public int TextIndex { get; internal set; }
         public TexEditRegion Region { get; internal set; }
@@ -19,12 +20,16 @@ namespace NaturplayCalculator.Input
         public bool FollowsFraction { get; internal set; }
         public bool FollowsStructure { get; internal set; }
     }
-    public sealed class FormulaCaretMap
+    public sealed partial class FormulaCaretMap
     {
         private readonly TexExpression formula;
         private readonly TexRenderResult layout;
         private readonly string source;
         private readonly int textLength;
+        private readonly Dictionary<FormulaCaretSlot, FormulaCaretSlot> navigationAliases = new Dictionary<FormulaCaretSlot, FormulaCaretSlot>();
+        private readonly FormulaCaretSlot[] navigationSlots;
+        // Keep source-only boundaries for native text buffers. Direction keys and
+        // hit testing use the distinct, visible editing stops derived below.
         public IReadOnlyList<FormulaCaretSlot> Slots { get; }
         public FormulaCaretMap(string source, TexExpression formula, TexRenderResult layout)
         {
@@ -48,10 +53,66 @@ namespace NaturplayCalculator.Input
                     if (region != null) index = Math.Max(contentStart, Math.Min(contentEnd, index));
                     var row = rows.FirstOrDefault(n => n.ContentSpan.Equals(c.Row));
                     var previous = row?.Children.LastOrDefault(n => n.Kind != TexKind.Space && n.Span.End <= c.Offset);
-                    return new FormulaCaretSlot { Geometry = c, IsRootStart = start, IsRootEnd = end, FollowsFraction = previous?.Kind == TexKind.Fraction,
+                    while (previous?.Kind == TexKind.Row && previous.Children.Count == 1) previous = previous.Children[0];
+                    return new FormulaCaretSlot { Source = source, Geometry = c, IsRootStart = start, IsRootEnd = end, FollowsFraction = previous?.Kind == TexKind.Fraction,
                         FollowsStructure = previous?.Kind == TexKind.Fraction || previous?.Kind == TexKind.Scripts,
                         TextIndex = index, Region = region };
                 }).ToArray();
+            navigationSlots = BuildNavigationSlots(rows);
+        }
+
+        private FormulaCaretSlot[] BuildNavigationSlots(IEnumerable<TexNode> rows)
+        {
+            var byPosition = Slots.ToDictionary(s => (s.Geometry.Row.Start, s.Geometry.Row.Length, s.Geometry.Offset));
+            foreach (var parent in rows)
+                foreach (var child in parent.Children.Where(n => n.Kind == TexKind.Row))
+                {
+                    // A row directly inside a row is an invisible TeX group.
+                    // Its edges alias the enclosing row; fraction operands,
+                    // exponents, radicands, matrix cells and visible fences have
+                    // their own structural owners and must remain separate.
+                    foreach (bool end in new[] { false, true })
+                        if (byPosition.TryGetValue((child.ContentSpan.Start, child.ContentSpan.Length,
+                                end ? child.ContentSpan.End : child.ContentSpan.Start), out var inner)
+                            && byPosition.TryGetValue((parent.ContentSpan.Start, parent.ContentSpan.Length,
+                                end ? child.Span.End : child.Span.Start), out var outer))
+                            navigationAliases[inner] = outer;
+                }
+
+            // An empty operand has one insertion position, even when its
+            // placeholder and generated fences expose several rendering edges.
+            var empty = Slots.Where(s => s.Region != null).Select(s =>
+            {
+                FormulaEditSession.GetContentRange(source, s.Region, out int start, out int end);
+                return new { Slot = s, Start = start, End = end };
+            }).Where(s => s.Start == s.End).GroupBy(s => s.Start);
+            foreach (var sameIndex in empty)
+            {
+                // Predicted matrix cells can share a source index. Only combine
+                // nested wrappers of the same operand, never separate visual cells.
+                var operands = sameIndex.GroupBy(position =>
+                {
+                    var owner = sameIndex.Select(s => s.Slot.Region)
+                        .Where(r => Contains(r, position.Slot.Geometry.Row))
+                        .OrderByDescending(r => r.TexLength).First();
+                    return (owner.TexStart, owner.TexLength);
+                });
+                foreach (var operand in operands)
+                {
+                    var selected = operand.Select(s => s.Slot).OrderBy(s => s.Geometry.Row.Length)
+                        .ThenBy(s => s.Geometry.Offset).First();
+                    navigationAliases.Remove(selected);
+                    foreach (var position in operand)
+                        if (position.Slot != selected) navigationAliases[position.Slot] = selected;
+                }
+            }
+            return Slots.Where(s => NavigationSlot(s) == s).ToArray();
+        }
+
+        private FormulaCaretSlot NavigationSlot(FormulaCaretSlot slot)
+        {
+            while (slot != null && navigationAliases.TryGetValue(slot, out var visible)) slot = visible;
+            return slot;
         }
         public FormulaCaretSlot FromText(int index, bool preferRootScope = false)
         {
@@ -74,17 +135,39 @@ namespace NaturplayCalculator.Input
             return exact ?? Slots.OrderBy(s => Math.Abs(s.TextIndex - index))
                 .ThenBy(s => Math.Abs(s.Geometry.Offset - offset)).ThenBy(s => s.Geometry.Row.Length).First();
         }
-        public FormulaCaretSlot FromGeometry(TexCaretStop caret) => Slots.FirstOrDefault(s =>
+        public FormulaCaretSlot FromGeometry(TexCaretStop caret) => NavigationSlot(Slots.FirstOrDefault(s =>
             s.Geometry.Offset == caret.Offset && s.Geometry.Row.Equals(caret.Row)) ??
-            Slots.OrderBy(s => Math.Abs(s.Geometry.X - caret.X) + 3 * Math.Abs(s.Geometry.Top - caret.Top)).First();
+            Slots.OrderBy(s => Math.Abs(s.Geometry.X - caret.X) + 3 * Math.Abs(s.Geometry.Top - caret.Top)).First());
+
+        public FormulaCaretSlot FromSession(FormulaEditSession session, FormulaCaretSlot previous = null)
+        {
+            if (session == null) throw new ArgumentNullException(nameof(session));
+            // Selection/focus events and an unchanged-source rerender must keep
+            // the chosen visual stop, even for empty templates with several rows
+            // sharing both a source index and a buffer. Never reuse old geometry
+            // after an edit, or when native selection has moved to another scope.
+            if (previous?.Source == source && previous.TextIndex == session.Caret)
+            {
+                var selected = Slots.FirstOrDefault(s => s.TextIndex == session.Caret
+                    && s.Geometry.Offset == previous.Geometry.Offset && s.Geometry.Row.Equals(previous.Geometry.Row)
+                    && (session.IsScoped ? MatchesScope(s, session.ContentStart, session.ContentEnd) : s.Region == null));
+                if (selected != null) return selected;
+            }
+            return session.IsScoped ? AfterEdit(session.Caret, session.ContentStart, session.ContentEnd)
+                : FromText(session.Caret, preferRootScope: true);
+        }
+
         public FormulaCaretSlot AfterEdit(int textIndex, int? contextStart = null, int? contextEnd = null)
         {
             var candidates = Slots.Where(s => s.TextIndex == textIndex).ToArray();
             if (candidates.Length == 0) return FromText(textIndex);
-            // An edit within a numerator/denominator must not jump to the outer
-            // slot simply because that slot has the same linear source index.
-            if (contextStart.HasValue)
+            // Parent and child rows can share a source index. Preserve the
+            // actual edit buffer before considering merely overlapping scopes.
+            if (contextStart.HasValue && contextEnd.HasValue)
             {
+                var sameScope = candidates.Where(s => MatchesScope(s, contextStart.Value, contextEnd.Value))
+                    .OrderBy(s => s.Geometry.Row.Length).FirstOrDefault();
+                if (sameScope != null) return sameScope;
                 var inside = candidates.Where(s => s.Region != null && s.Region.InputStart <= contextEnd.Value
                     && s.Region.InputStart + s.Region.InputLength >= contextStart.Value)
                     .OrderBy(s => s.Geometry.Row.Length).FirstOrDefault();
@@ -93,8 +176,15 @@ namespace NaturplayCalculator.Input
             return candidates.OrderBy(s => s.Geometry.Row.Length).First();
         }
 
+        private bool MatchesScope(FormulaCaretSlot slot, int start, int end)
+        {
+            if (slot.Region == null) return false;
+            FormulaEditSession.GetContentRange(source, slot.Region, out int slotStart, out int slotEnd);
+            return slotStart == start && slotEnd == end;
+        }
+
         /// <summary>Leaves the current native edit buffer for its immediate enclosing
-        /// formula scope. The returned stop is before or after the complete child
+        /// visible formula scope. The returned stop is before or after the complete child
         /// structure in the parent row, not inside a sibling operand.</summary>
         public FormulaCaretSlot ParentScope(FormulaEditSession session, FormulaCaretSlot current = null, bool after = true)
         {
@@ -131,11 +221,12 @@ namespace NaturplayCalculator.Input
             int boundary = Math.Max(parentStart, Math.Min(parentEnd, CompleteChildBoundary(scope, after)));
             var candidates = Slots.Where(slot => slot.Region == parent
                 && slot.Geometry.Row.Start <= scope.TexStart && slot.Geometry.Row.End >= endOffset);
-            return after
+            var target = after
                 ? candidates.Where(slot => slot.Geometry.Offset >= endOffset && slot.TextIndex >= boundary)
                     .OrderBy(slot => slot.Geometry.Offset).ThenByDescending(slot => slot.Geometry.Row.Length).FirstOrDefault()
                 : candidates.Where(slot => slot.Geometry.Offset <= scope.TexStart && slot.TextIndex <= boundary)
                     .OrderByDescending(slot => slot.Geometry.Offset).ThenByDescending(slot => slot.Geometry.Row.Length).FirstOrDefault();
+            return NavigationSlot(target);
         }
 
         private int CompleteChildBoundary(TexEditRegion scope, bool after)
@@ -172,12 +263,12 @@ namespace NaturplayCalculator.Input
             row.Start >= region.TexStart && row.End <= region.TexStart + region.TexLength;
         public FormulaCaretSlot Move(FormulaCaretSlot current, int delta)
         {
-            int index = Slots.ToList().IndexOf(current);
-            if (index < 0) index = Slots.ToList().IndexOf(FromGeometry(current.Geometry));
-            return Slots[Math.Max(0, Math.Min(Slots.Count - 1, index + delta))];
+            int index = Array.IndexOf(navigationSlots, current);
+            if (index < 0) index = Array.IndexOf(navigationSlots, FromGeometry(current.Geometry));
+            return navigationSlots[Math.Max(0, Math.Min(navigationSlots.Length - 1, index + delta))];
         }
         public FormulaCaretSlot RowBoundary(FormulaCaretSlot current, bool end) =>
-            (end ? Slots.Reverse() : Slots).First(s => s.Geometry.Row.Equals(current.Geometry.Row));
+            NavigationSlot((end ? Slots.Reverse() : Slots).First(s => s.Geometry.Row.Equals(current.Geometry.Row)));
         public FormulaCaretSlot MoveVertical(FormulaCaretSlot current, int direction)
         {
             if (direction != -1 && direction != 1) throw new ArgumentOutOfRangeException(nameof(direction));
@@ -222,8 +313,8 @@ namespace NaturplayCalculator.Input
                 var candidates = Slots.Where(s => ContainsRow(target, s)).ToArray();
                 if (candidates.Length == 0) continue;
                 int rowLength = candidates.Max(s => s.Geometry.Row.Length);
-                return candidates.Where(s => s.Geometry.Row.Length == rowLength)
-                    .OrderBy(s => Math.Abs(s.Geometry.X - current.Geometry.X)).First();
+                return NavigationSlot(candidates.Where(s => s.Geometry.Row.Length == rowLength)
+                    .OrderBy(s => Math.Abs(s.Geometry.X - current.Geometry.X)).First());
             }
             // At a structural edge, stay put. Global nearest-Y navigation can
             // jump from an ordinary term into an unrelated neighbouring power.

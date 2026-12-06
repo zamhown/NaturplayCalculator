@@ -16,6 +16,7 @@ internal sealed class ComputationSession
     private BigInteger? total;
     internal ComputationSession(ComputationContext context) { this.context = context; remaining = context.MaxOperations; }
     internal ComputationContext BoundContext => context.Bind(this);
+    internal ComputationContext Context => context;
     internal void Check()
     {
         context.CancellationToken.ThrowIfCancellationRequested();

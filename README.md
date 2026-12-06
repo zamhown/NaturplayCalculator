@@ -32,7 +32,7 @@ Windows WinUI 3 / macOS Uno 自然书写计算器，支持数值计算、符号�
 
 变量默认是实数，使用单个字母，不需要声明；相邻字母相乘，例如 `bc` 是 `b*c`。`π` / `pi`、`e`、`i`、`Ans` 和函数名保留特殊含义；`^T` 表示转置。默认化简采用展开乘积、合并同类项、约分和根式整理。支持精确矩阵运算、行列式及常见三角常量。
 
-历史条目保存各自的计算模式、角度模式、精确结果、原始 Ans 和适用条件。浏览历史不会重新计算或改变 Ans。数值模式可以近似求值不含未赋值变量的符号 Ans；符号模式接续已有数值 Ans 时，把它的十进制表示当作精确输入，不推测原来是否来自某个分数或根式。
+历史条目保存各自的计算模式、角度模式、精确结果、原始 Ans 和适用条件。浏览历史不会重新计算或改变 Ans。数值结果同时保留精确值：显示的是认证的有效数字，Ans 和后续计算使用精确值（例如 `sqrt(2)` 之后 `Ans^2` 得 2）。数值模式可以近似求值不含未赋值变量的 Ans，条件中的变量随结果保留。旧版本会话里的双精度数值按最短往返十进制表示导入为精确值。
 
 未求值的三角函数仍显示标准的 `sin`、`cos` 等名称，公式下方单独说明角度单位。符号结果会保存固定的角度含义，切换 DEG / RAD 不会改变已有结果或 Ans 的含义。
 
@@ -79,13 +79,13 @@ CI 位于 `.github/workflows/ci.yml`：仓库与工作流检查、三系统可�
 
 | 项目 / 目录 | 职责 |
 | --- | --- |
-| `NaturplayCalculator.Core/Calculation` | 统一入口、求值遍历、结果模型、数值运算域、Ans、角度模式、取消和预算；文档查看入口 |
+| `NaturplayCalculator.Core/Calculation` | 统一入口（以 NaturplayMath 求值）、结果模型、Ans、角度模式、取消和预算、错误映射；文档查看入口 |
 | `NaturplayCalculator.Core/Expressions` | 两种模式共用的解析器、不可变表达式树、规范代码、文本及 TeX 输出协议 |
 | `Naturplay.Tex` | 独立 TeX 解析、公式布局、绘图指令、源码定位、光标编辑模型及 SVG 导出；无计算或 Windows 依赖 |
 | `NaturplayCalculator.Presentation` | 无 Windows 依赖的公式光标映射，连接计算内核与 TeX 排版；宿主和测试引用同一程序集 |
 | `Naturplay.Tex.WinUI` | Windows 原生公式控件、字体度量和键盘 / 指针适配；只依赖 TeX 内核、WinUI 3 与 Win2D |
-| `NaturplayCalculator.Core/Symbolics` | 精确有理数、稀疏多项式、根式与分式化简、符号函数和矩阵运算 |
-| `NaturplayCalculator.Core/Model` | 复数和数值矩阵基础类型；旧 `Element` 保留给兼容代码与矩阵单元，不再作为应用求值入口 |
+| `../math`（NaturplayMath） | 计算引擎：Naturplay／TeX 解析、精确代数与条件、矩阵与统计、认证有效数字、MathJson；见 [math/README.md](math/README.md) |
+| `NaturplayCalculator.Core/Model` | 复数和数值矩阵基础类型，用作数值结果的 double 视图；旧 `Element` 保留给兼容代码与矩阵单元，不再作为应用求值入口 |
 | `NaturplayCalculator.Core/History` | 与 UI 无关的会话和历史记录，以及带版本的显式 JSON 编解码 |
 | `NaturplayCalculator.Core/Input` | 插入、删除、输入续算和协议启动表达式解析 |
 | `JsonParser` | 使用 Newtonsoft.Json 流式读写的 AOT 兼容适配层，保留树形查看器的数据接口和旧语法 |
@@ -95,7 +95,7 @@ CI 位于 `.github/workflows/ci.yml`：仓库与工作流检查、三系统可�
 | `NaturplayCalculator/MainPage.Platform.cs`、`Services` | Windows 文件保存、弹窗排队、导出和平台操作 |
 | `NaturplayCalculator.Tests` | 可脱离 Windows UI 运行的 xUnit 回归测试 |
 
-新增计算功能应从 `CalculationEngine` 或 `ContentEvaluator` 进入。两种模式共享 `ExpressionParser → ExpressionNode → ExpressionEvaluation<T> → CalculationValue`；`NumericDomain` 和 `SymbolicDomain` 实现同一个运算域接口。步骤和存储复用不可变表达式树，公式展示通过 TeX 字符串连接；渲染模块不接触计算树、计算模式或全局设置。
+新增计算功能应从 `CalculationEngine` 或 `ContentEvaluator` 进入，数学语义加在 NaturplayMath 中并遵守其测试与覆盖率规则。`CalculationEngine` 用编辑器共用的 `ExpressionParser` 得到输入树、注释和语法错误，再由 NaturplayMath 以同一 Naturplay 语法求出精确值（含条件），数值模式另给出认证的有效数字；结果和步骤再解析为 `ExpressionNode` 供现有 TeX 排版使用。引擎错误映射为本地化消息并保留出错子式的源码位置。公式展示通过 TeX 字符串连接；渲染模块不接触计算树、计算模式或全局设置。
 
 隐式乘法（相邻因子）优先于显式乘除，低于幂：`a/2b` 表示 `a/(2*b)`，`a/2*b` 表示 `(a/2)*b`。这条规则由数值计算、符号计算和输入预览共用；文本结果和复制代码保留必要的分组，避免重新粘贴后改变分母范围。
 
@@ -144,15 +144,15 @@ var result = new CalculationEngine().Evaluate("(a+b)c+bc", new CalculationOption
 
 ## 数值与资源边界
 
-数值计算使用双精度浮点。复数分数 / 复数指数幂取主值；实数奇次方根保留实根。矩阵秩的消元使用相对消去容差，病态矩阵仍受浮点精度限制。统计保留原有总体方差和非共轭复数矩定义。
+两种模式都由 NaturplayMath 精确求值；数值模式显示 15 位认证有效数字（两端舍入一致才输出，四舍五入，过大或过小时用科学计数法），不再显示双精度舍入误差，例如 `sin(30°)` 为 `0.5`。复数常数取主值（如 `ln(-1)=iπ`）；含变量的实函数保留实定义域条件；实数奇次方根保留实根。矩阵秩用精确消元，无法证明的枢轴报错而不猜测。复数方差和协方差采用共轭定义。
 
-数学表达式最多 4096 个字符、48 层括号、32×32 矩阵。精确整数限制约 4096 位二进制，展开多项式最多 256 项，结果代码最多 16384 个字符，表达式树深度最多 128 层；精确整数分解也受计算预算约束。默认每次计算预算为 250000 次检查和 2 秒；UI 步骤最多 32 个快照，并限制自然排版长度和总渲染量。JSON / XML 最多 256 KiB 字符、64 层、约 2048 个展示节点。超过边界会给出错误，不在 UI 线程继续长时间求值。
+数学表达式最多 4096 个字符、48 层括号、32×32 矩阵。精确结果的整数最多 65536 位二进制、展开多项式最多 1024 项，更大的整数幂保留为精确幂（如 `2^1000000000`）而不展开；结果代码最多 16384 个字符，表达式树深度最多 128 层。默认每次计算预算为 2 秒；`MaxOperations` 按引擎检查点放大 16 倍；UI 步骤最多 32 个快照，并限制自然排版长度和总渲染量。JSON / XML 最多 256 KiB 字符、64 层、约 2048 个展示节点。超过边界会给出错误，不在 UI 线程继续长时间求值。
 
 ## 历史迁移与恢复
 
-新会话位于应用的 `LocalFolder/calculator-session-v3.json`。写入使用临时文件替换，保留上一次有效文件 `calculator-session-v3.backup.json`。主文件读取失败会尝试备份；损坏原文件在后续写入前另行保留，不直接丢弃。
+新会话位于应用的 `LocalFolder/calculator-session-v3.json`（文件名沿用，内容为版本 4：每个结果保存计算模式和 NaturplayMath 的精确值 JSON，数值显示由精确值重新认证生成）。写入使用临时文件替换，保留上一次有效文件 `calculator-session-v3.backup.json`。主文件读取失败会尝试备份；损坏原文件在后续写入前另行保留，不直接丢弃。
 
-启动时依次尝试 v3 主文件、v3 备份、v2 主文件和 v2 备份；v2 记录迁移为数值模式，保留原有结果和上下文，不重新求值。v2 文件保持原样，后续写入 v3。
+启动时依次尝试 v3 主文件、v3 备份、v2 主文件和 v2 备份；文件内容可以是版本 2、3 或 4。版本 2、3 中的双精度结果按最短往返十进制表示导入为精确值，符号结果按代码重新精确求值，条件文本解析为结构化条件；不引用 Ans。v2 文件保持原样，后续写入版本 4。
 
 旧 `LocalSettings` 的 `laststr`、`htyn`、`htyN` 会导入，旧键保留。旧记录没有保存结果或 Ans 上下文，因此显示提示，并且不会在启动或浏览时自动重新计算。按等号才会使用当前上下文计算。历史保留最近 100 条，并限制表达式总长度为 256 KiB 字符。
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using NaturplayCalculator.Expressions;
 using NaturplayCalculator.Model;
 
@@ -41,7 +42,7 @@ namespace NaturplayCalculator.Input
         }
 
         public static bool TryApply(string source, int selectionStart, int selectionLength, string operation,
-            out OperatorEdit edit, bool followsFraction = false, int? completedOperandStart = null)
+            out OperatorEdit edit, bool followsFraction = false, int? completedOperandStart = null, int matrixRows = 2, int matrixColumns = 2)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
             if (operation == null) throw new ArgumentNullException(nameof(operation));
@@ -79,12 +80,30 @@ namespace NaturplayCalculator.Input
 
             if (op == "matrix")
             {
+                if (matrixRows < 1 || matrixRows > ExpressionLimits.MaxMatrixDimension) throw new ArgumentOutOfRangeException(nameof(matrixRows));
+                if (matrixColumns < 1 || matrixColumns > ExpressionLimits.MaxMatrixDimension) throw new ArgumentOutOfRangeException(nameof(matrixColumns));
                 string operand = length > 0 ? CompleteOperand(source.Substring(start, length)) : "";
                 string prefix = length == 0 ? ImplicitProduct(source, start, followsFraction) : "";
-                string body = operand.Length == 0 ? "(0,0,,0,0)" : "(" + operand + ",0,,0,0)";
-                int slot = start + prefix.Length + (operand.Length == 0 ? 1 : operand.Length + 2);
+                var body = new StringBuilder("(");
+                int localSlot = 1;
+                for (int row = 0; row < matrixRows; row++)
+                {
+                    if (row > 0) body.Append(",,");
+                    for (int column = 0; column < matrixColumns; column++)
+                    {
+                        if (column > 0) body.Append(',');
+                        int cell = row * matrixColumns + column;
+                        if (cell == 1 && operand.Length > 0) localSlot = body.Length;
+                        body.Append(cell == 0 && operand.Length > 0 ? operand : "0");
+                    }
+                }
+                // The trailing comma distinguishes a 1 × 1 matrix from grouping.
+                if (matrixRows == 1 && matrixColumns == 1) body.Append(',');
+                body.Append(')');
+                int slot = start + prefix.Length + localSlot;
+                int slotLength = matrixRows == 1 && matrixColumns == 1 && operand.Length > 0 ? operand.Length : 1;
                 string tail = NeedsRightProduct(source, start + length) ? " " : "";
-                edit = new OperatorEdit(Replace(source, start, length, prefix + body + tail), slot, 1, slot, 1, true);
+                edit = new OperatorEdit(Replace(source, start, length, prefix + body + tail), slot, slotLength, slot, slotLength, true);
                 return true;
             }
 

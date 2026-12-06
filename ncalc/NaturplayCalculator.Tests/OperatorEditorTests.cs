@@ -280,6 +280,65 @@ public sealed class OperatorEditorTests
     }
 
     [Theory]
+    [InlineData(1, 1)]
+    [InlineData(1, 5)]
+    [InlineData(5, 1)]
+    [InlineData(3, 4)]
+    [InlineData(32, 32)]
+    public void SizedMatrixTemplatesHaveTheRequestedShapeAndEditableFirstCell(int rows, int columns)
+    {
+        Assert.True(OperatorEditor.TryApply("", 0, 0, "matrix", out var edit, matrixRows: rows, matrixColumns: columns));
+        Assert.Equal("0", edit.Text.Substring(edit.SelectionStart, edit.SelectionLength));
+        var filled = InputEditor.Insert(edit.Text, edit.SelectionStart, edit.SelectionLength, "7");
+        var result = new CalculationEngine().Evaluate(filled.Text).Answer;
+        Assert.True(result.IsMatrix);
+        Assert.Equal(rows, result.Mtr.n); Assert.Equal(columns, result.Mtr.m);
+        for (int row = 0; row < rows; row++) for (int column = 0; column < columns; column++)
+            Assert.Equal(row == 0 && column == 0 ? 7 : 0, result.Mtr[row][column].Value.Cmx.Re);
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(1, 3)]
+    [InlineData(3, 1)]
+    [InlineData(2, 3)]
+    public void SizedMatrixPreservesSelectedOperandInTheFirstCell(int rows, int columns)
+    {
+        const string source = "2+3";
+        Assert.True(OperatorEditor.TryApply(source, 0, source.Length, "matrix", out var edit, matrixRows: rows, matrixColumns: columns));
+        var result = new CalculationEngine().Evaluate(edit.Text).Answer;
+        Assert.True(result.IsMatrix);
+        Assert.Equal(rows, result.Mtr.n); Assert.Equal(columns, result.Mtr.m);
+        Assert.Equal(5, result.Mtr[0][0].Value.Cmx.Re);
+        if (rows * columns > 1) Assert.Equal("0", edit.Text.Substring(edit.SelectionStart, edit.SelectionLength));
+    }
+
+    [Theory]
+    [InlineData(0, 2)] [InlineData(2, 0)] [InlineData(-1, 3)] [InlineData(33, 2)] [InlineData(2, 33)]
+    public void MatrixDimensionsRespectTheEngineContract(int rows, int columns)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => OperatorEditor.TryApply("", 0, 0, "matrix", out _, matrixRows: rows, matrixColumns: columns));
+    }
+
+    [Fact]
+    public void SizedMatrixFillsALocalFunctionArgumentWithoutConsumingItsParent()
+    {
+        const string source = "7+rank()+9";
+        var formula = ExpressionPreview.Create(source, true).Formula;
+        var scope = formula.EditRegions.First(region =>
+        {
+            FormulaEditSession.GetContentRange(source, region, out int start, out int end);
+            return start == 7 && end == 7;
+        });
+        var session = new FormulaEditSession(source, scope, 7);
+        Assert.True(OperatorEditor.TryApply(session.Buffer, 0, 0, "matrix", out var edit, matrixRows: 3, matrixColumns: 4));
+        var filled = InputEditor.Insert(edit.Text, edit.SelectionStart, edit.SelectionLength, "5");
+        var result = session.ReplaceBuffer(filled.Text, filled.Caret);
+        Assert.StartsWith("7+rank(", result.Text); Assert.EndsWith(")+9", result.Text);
+        Assert.Equal(17, new CalculationEngine().Evaluate(result.Text).Answer.Cmx.Re);
+    }
+
+    [Theory]
     [InlineData("Abs", "Abs(1,2,,3,4)")]
     [InlineData("rank", "rank(1,2,,3,4)")]
     [InlineData("^T", "(1,2,,3,4)^T")]

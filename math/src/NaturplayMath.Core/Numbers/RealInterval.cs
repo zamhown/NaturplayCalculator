@@ -31,7 +31,7 @@ public readonly struct RealInterval : IEquatable<RealInterval>
     }
     public RealInterval Reciprocal()
     {
-        if (ContainsZero) throw new DivideByZeroException("An interval containing zero cannot be inverted.");
+        if (ContainsZero) throw new MathDomainException(MathErrorCode.DivisionByZero, "An interval containing zero cannot be inverted.");
         return new(Upper.Reciprocal(), Lower.Reciprocal());
     }
     public static RealInterval operator /(RealInterval a, RealInterval b) => a * b.Reciprocal();

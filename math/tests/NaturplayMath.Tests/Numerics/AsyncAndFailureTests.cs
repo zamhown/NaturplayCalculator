@@ -36,8 +36,7 @@ public class AsyncAndFailureTests
 
     [Theory]
     [InlineData("complex")]
-    [InlineData("matrix")]
-    [InlineData("rank")]
+    [InlineData("engine")]
     [InlineData("complex-display")]
     public void CancellationDuringEvaluationEmitsOnlyOneTerminalCancellation(string entryPoint)
     {
@@ -49,15 +48,12 @@ public class AsyncAndFailureTests
             if (p.Stage == ComputationStage.Evaluating) stop.Cancel();
         }), progressInterval: TimeSpan.Zero);
         var z = new ComplexExpression(Expression.Pi);
-        var matrix = new ExpressionMatrix(new[,] { { z } });
-        var options = new ApproximationOptions(new Rational(1, 100));
         Assert.Throws<OperationCanceledException>(() =>
         {
             switch (entryPoint)
             {
                 case "complex": z.Approximate(20, context: context); break;
-                case "matrix": matrix.Approximate(options, context: context); break;
-                case "rank": matrix.RankCertified(options, context: context); break;
+                case "engine": NaturplayMath.Calculation.MathEngine.Evaluate("pi^pi", context: context); break;
                 default: CalculationEngine.CalculateComplex(z, context: context); break;
             }
         });
@@ -69,23 +65,19 @@ public class AsyncAndFailureTests
 
     [Theory]
     [InlineData("complex")]
-    [InlineData("matrix")]
-    [InlineData("rank")]
+    [InlineData("engine")]
     [InlineData("complex-display")]
     public void EvaluationFailureEmitsFailureInsteadOfCompletion(string entryPoint)
     {
         var progress = new List<ComputationProgress>();
         var context = new ComputationContext(progress: new Observer(progress.Add), progressInterval: TimeSpan.Zero);
         var z = new ComplexExpression(Expression.Symbol("missing"));
-        var matrix = new ExpressionMatrix(new[,] { { z } });
-        var options = new ApproximationOptions(new Rational(1, 100));
         Assert.Throws<UnboundSymbolException>(() =>
         {
             switch (entryPoint)
             {
                 case "complex": z.Approximate(20, context: context); break;
-                case "matrix": matrix.Approximate(options, context: context); break;
-                case "rank": matrix.RankCertified(options, context: context); break;
+                case "engine": NaturplayMath.Calculation.MathEngine.Evaluate("m+1", context: context); break;
                 default: CalculationEngine.CalculateComplex(z, context: context); break;
             }
         });

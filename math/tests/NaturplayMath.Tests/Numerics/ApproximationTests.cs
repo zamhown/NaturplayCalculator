@@ -128,7 +128,7 @@ public class ApproximationTests
         Assert.Equal(IntervalOrder.Less, interval.Compare(RealInterval.Exact(new Rational(3))));
         Assert.Equal(IntervalOrder.Greater, interval.Compare(RealInterval.Exact(new Rational(0))));
         Assert.Equal(IntervalOrder.Equal, RealInterval.Exact(Rational.One).Compare(RealInterval.Exact(Rational.One)));
-        Assert.Throws<DivideByZeroException>(() => new RealInterval(new Rational(-1), Rational.One).Reciprocal());
+        Assert.Equal(MathErrorCode.DivisionByZero, Assert.Throws<MathDomainException>(() => new RealInterval(new Rational(-1), Rational.One).Reciprocal()).Code);
         Assert.Throws<ArgumentException>(() => new RealInterval(new Rational(2), Rational.One));
     }
     [Fact]

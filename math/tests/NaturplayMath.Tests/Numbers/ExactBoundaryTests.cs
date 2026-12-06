@@ -123,7 +123,7 @@ public class ExactBoundaryTests
         Assert.Equal("[2, 3]", range.ToString()); Assert.Equal("2", point.ToString());
         Assert.False(range.Contains(Rational.Zero)); Assert.False(range.Contains(new Rational(4)));
         Assert.Throws<ArgumentException>(() => new RealInterval(new(1), new(0)));
-        Assert.Throws<DivideByZeroException>(() => new RealInterval(new(-1), new(1)).Reciprocal());
+        Assert.Equal(MathErrorCode.DivisionByZero, Assert.Throws<MathDomainException>(() => new RealInterval(new(-1), new(1)).Reciprocal()).Code);
         Assert.Throws<MathDomainException>(() => new RealInterval(new(-1), new(1)).Pow(0));
         Assert.Throws<MathDomainException>(() => RealInterval.Exact(Rational.Zero).Pow(-1));
     }

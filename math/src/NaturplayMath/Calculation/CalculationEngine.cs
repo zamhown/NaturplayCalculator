@@ -50,7 +50,7 @@ public static class CalculationEngine
     {
         context ??= ComputationContext.Default;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, cancellationToken);
-        var effective = new ComputationContext(linked.Token, context.MaxOperations, context.Progress, context.ProgressInterval);
+        var effective = context.WithCancellation(linked.Token);
         return await Task.Run(() => calculate(effective), linked.Token).ConfigureAwait(false);
     }
     private static CalculationResult Run(Func<ComputationContext, Expression> parse, CalculationOptions options,
