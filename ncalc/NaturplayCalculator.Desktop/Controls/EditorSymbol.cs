@@ -8,8 +8,9 @@ namespace NaturplayCalculator.Desktop.Controls;
 
 internal enum EditorSymbolKind { Menu, Undo, Redo, ChevronDown, ChevronUp, Previous, Next, ParentScope, Clear }
 
-/// <summary>Small vector controls sized by their visible strokes, not a text em box.</summary>
-internal sealed class EditorSymbol : Viewbox
+/// <summary>Small vector controls sized by their visible strokes, not a text em box.
+/// A Grid hosts the scaling Viewbox: WinUI seals Viewbox itself.</summary>
+internal sealed partial class EditorSymbol : Grid
 {
     public EditorSymbol(EditorSymbolKind kind, Brush ink)
     {
@@ -55,7 +56,7 @@ internal sealed class EditorSymbol : Viewbox
             path.RenderTransform = new ScaleTransform { ScaleX = -1, CenterX = 10 };
         else if (kind == EditorSymbolKind.ChevronUp)
             path.RenderTransform = new ScaleTransform { ScaleY = -1, CenterY = 10 };
-        canvas.Children.Add(path); Child = canvas; Stretch = Stretch.Uniform;
+        canvas.Children.Add(path); Children.Add(new Viewbox { Child = canvas, Stretch = Stretch.Uniform });
         HorizontalAlignment = HorizontalAlignment.Center; VerticalAlignment = VerticalAlignment.Center;
         IsHitTestVisible = false;
     }

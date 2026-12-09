@@ -140,4 +140,37 @@ public sealed class KeypadLiteralTests
         Assert.True(await workspace.EvaluateAsync());
         Assert.Equal(expected, workspace.Result.Code);
     }
+
+    [Theory]
+    [InlineData("1+2", 3)]
+    [InlineData("(1+2)", 5)]
+    [InlineData("sin(30)", 7)]
+    [InlineData("", 0)]
+    public void AClosingParenthesisWithoutAnOpenGroupIsIgnored(string source, int caret)
+    {
+        var edit = InputEditor.InsertKey(source, caret, 0, ")");
+        Assert.Equal((source, caret), (edit.Text, edit.Caret));
+    }
+
+    [Fact]
+    public void AClosingParenthesisStillClosesAnOpenGroup()
+    {
+        Assert.Equal("(1+2)", InputEditor.InsertKey("(1+2", 4, 0, ")").Text);
+        Assert.Equal("2*(1+(3)", InputEditor.InsertKey("2*(1+(3", 7, 0, ")").Text);
+        // A scoped buffer has its delimiters outside; there the key leaves the scope.
+        Assert.Equal("30)", InputEditor.InsertKey("30", 2, 0, ")", closesScope: true).Text);
+    }
+
+    // A group that already has its closing parenthesis needs no second one: the key moves
+    // past the one that is there, and writes nothing where there is none to pass.
+    [Theory]
+    [InlineData("(3)", 2, 3)]
+    [InlineData("sin()", 4, 5)]
+    [InlineData("(1+2)", 3, 3)]
+    [InlineData("2*(1+(3))", 7, 8)]
+    public void AClosingParenthesisPassesTheOneThatIsAlreadyThere(string source, int caret, int after)
+    {
+        var edit = InputEditor.InsertKey(source, caret, 0, ")");
+        Assert.Equal((source, after), (edit.Text, edit.Caret));
+    }
 }

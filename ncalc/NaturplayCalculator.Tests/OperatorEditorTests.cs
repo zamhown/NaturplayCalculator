@@ -90,7 +90,7 @@ public sealed class OperatorEditorTests
     [InlineData("3!", "n!", "(3!)!", "720")]
     [InlineData("3!", "n!!", "(3!)!!", "48")]
     [InlineData("2+4", "1/x", "2+4^(-1)", "2.25")]
-    [InlineData("2+5", "%", "2+5/100", "2.05")]
+    [InlineData("2+5", "%", "2+(5/100)", "2.05")]
     public void PostfixKeysBindOnlyTheAdjacentCompleteValue(string source, string operation, string expected, string answer)
     {
         var edit = Apply(source, operation);
@@ -111,8 +111,8 @@ public sealed class OperatorEditorTests
     }
 
     [Theory]
-    [InlineData("1/2", "x²", "1/2^2", "(1/2)^2")]
-    [InlineData("2+3/4", "x²", "2+3/4^2", "2+(3/4)^2")]
+    [InlineData("1/2", "x²", "1/2^2", "((1/2))^2")]
+    [InlineData("2+3/4", "x²", "2+3/4^2", "2+((3/4))^2")]
     public void VisualFractionExitHasAnExplicitOperandBoundary(string source, string operation, string linear, string outside)
     {
         Assert.Equal(linear, Apply(source, operation).Text);
@@ -121,7 +121,7 @@ public sealed class OperatorEditorTests
 
     [Theory]
     [InlineData("7/9^2", 2, "7/(9^2)^2")]
-    [InlineData("9/100", 0, "(9/100)^2")]
+    [InlineData("9/100", 0, "((9/100))^2")]
     public void CompletedValueSpanSurvivesRepeatedPostfixKeys(string source, int operandStart, string expected)
     {
         Assert.True(OperatorEditor.TryApply(source, source.Length, 0, "x²", out var edit,
@@ -136,11 +136,11 @@ public sealed class OperatorEditorTests
     public void PowerAndFractionCaptureTheCompletedValueSpan()
     {
         Assert.True(OperatorEditor.TryApply("2+9/100", 7, 0, "xʸ", out var power, completedOperandStart: 2));
-        Assert.Equal("2+(9/100)^()", power.Text);
+        Assert.Equal("2+((9/100))^()", power.Text);
         Assert.True(power.FocusSlot);
         Assert.False(power.CompletesOperand);
         Assert.True(OperatorEditor.TryApply("2+9/100", 7, 0, "fraction", out var fraction, completedOperandStart: 2));
-        Assert.Equal("2+9/100/()", fraction.Text);
+        Assert.Equal("2+(((9/100))/())", fraction.Text);
     }
 
     [Fact]
@@ -170,12 +170,12 @@ public sealed class OperatorEditorTests
         Assert.Equal("2+3÷", Apply("2+3", "÷").Text);
         Assert.False(Apply("2+3", "÷").FocusSlot);
         var fraction = Apply("2+3", "fraction");
-        Assert.Equal("2+3/()", fraction.Text);
+        Assert.Equal("2+((3)/())", fraction.Text);
         Assert.True(fraction.FocusSlot);
-        Assert.Equal(5, fraction.SelectionStart);
+        Assert.Equal(8, fraction.SelectionStart);
         var empty = Apply("", "a/b");
-        Assert.Equal("()/()", empty.Text);
-        Assert.Equal(1, empty.SelectionStart);
+        Assert.Equal("(()/())", empty.Text);
+        Assert.Equal(2, empty.SelectionStart);
     }
 
     [Theory]
@@ -191,40 +191,315 @@ public sealed class OperatorEditorTests
         Assert.False(edit.FocusSlot);
     }
 
-    [Fact]
-    public void SubtractionCorrectsAPendingOperatorWhileTheNegativeKeyStartsItsRightOperand()
-    {
-        Assert.Equal("2-", Apply("2*", "−").Text);
-        var negative = Apply("2*", "(-)");
-        Assert.Equal("2*-", negative.Text);
-        Assert.Equal("-6", new CalculationEngine().Evaluate(negative.Text + "3").Value.Code);
-        Assert.Equal("2-3-", Apply("2-3", "−").Text);
-        Assert.Equal("-5", new CalculationEngine().Evaluate(Apply("2-3", "−").Text + "4").Value.Code);
-    }
-
     [Theory]
-    [InlineData("9", "9 (-)")]
-    [InlineData("-9", "-9 (-)")]
-    [InlineData("2+3", "2+3 (-)")]
-    [InlineData("2*-3", "2*-3 (-)")]
     [InlineData("", "-")]
+    [InlineData("(", "(-")]
     [InlineData("2*", "2*-")]
-    [InlineData("2*-", "2*--")]
-    public void NegativeKeyInsertsAtTheCursorWithoutChangingThePreviousOperand(string source, string expected)
+    [InlineData("2÷", "2÷-")]
+    [InlineData("2+", "2+-")]
+    [InlineData("2-", "2--")]
+    [InlineData("2-3", "2-3-")]
+    public void MinusAfterAnOperatorStartsANegativeOperandAndAfterAValueSubtracts(string source, string expected)
     {
-        Assert.Equal(expected, Apply(source, "(-)").Text);
-        Assert.Equal(expected, Apply(source, "±").Text);
+        Assert.Equal(expected, Apply(source, "−").Text);
+        Assert.Equal(expected, Apply(source, "-").Text);
+    }
+
+    [Fact]
+    public void ANegativeRightOperandNeedsNoSeparateSignKey()
+    {
+        Assert.Equal("-6", new CalculationEngine().Evaluate(Apply("2*", "−").Text + "3").Value.Code);
+        Assert.Equal("5", new CalculationEngine().Evaluate(Apply("2-", "−").Text + "3").Value.Code);
+        Assert.Equal("-5", new CalculationEngine().Evaluate(Apply("2-3", "−").Text + "4").Value.Code);
+        // The retired sign key is no longer an editor operation.
+        Assert.False(OperatorEditor.TryApply("2*", 2, 0, "(-)", out _));
+        Assert.False(OperatorEditor.TryApply("2*", 2, 0, "±", out _));
     }
 
     [Theory]
-    [InlineData("×")][InlineData("÷")][InlineData("xʸ")][InlineData("x²")]
-    [InlineData("1/x")][InlineData("n!")][InlineData("%")][InlineData("nCr")]
-    public void MissingLeftOperandsAreNotInvented(string operation)
+    [InlineData("×")][InlineData("÷")][InlineData("nCr")]
+    public void AnInfixKeyWithoutALeftOperandIsIgnored(string operation)
     {
         var empty = Apply("", operation);
         Assert.Equal("", empty.Text);
         Assert.False(empty.FocusSlot);
-        Assert.Equal("2+", Apply("2+", operation == "×" || operation == "÷" || operation == "nCr" ? "x²" : operation).Text);
+    }
+
+    // A postfix or power key without a left operand is written where its operand will be typed.
+    [Theory]
+    [InlineData("xʸ", "^()")]
+    [InlineData("x²", "^2")]
+    [InlineData("1/x", "^(-1)")]
+    [InlineData("n!", "!")]
+    [InlineData("n!!", "!!")]
+    [InlineData("^T", "^T")]
+    public void APostfixKeyWithoutALeftOperandIsWrittenAfterTheCursor(string operation, string expected)
+    {
+        var empty = Apply("", operation);
+        Assert.Equal(expected, empty.Text);
+        Assert.Equal((0, 0), (empty.SelectionStart, empty.SelectionLength));
+        Assert.False(empty.FocusSlot);
+        var pending = Apply("2+", operation);
+        Assert.Equal("2+" + expected, pending.Text);
+        Assert.Equal(2, pending.SelectionStart);
+        // No parenthesis is written that the page would have to hide or show.
+        Assert.DoesNotContain("()^", pending.Text);
+    }
+
+    [Fact]
+    public void ARootKeyWithoutALeftOperandOffersBothSlotsAndPercentNeedsAValue()
+    {
+        var root = Apply("", "yroot");
+        Assert.Equal("() yroot ()", root.Text);
+        Assert.True(root.FocusSlot);
+        Assert.Equal(1, root.SelectionStart);
+        Assert.Equal("", Apply("", "%").Text);
+        Assert.Equal("2+", Apply("2+", "%").Text);
+    }
+
+    // Every fraction the keypad writes carries its own pair and a delimiter around each slot.
+    [Theory]
+    [InlineData("1", "((1)/())")]
+    [InlineData("2+3", "2+((3)/())")]
+    [InlineData("2*3", "2*((3)/())")]
+    [InlineData("6÷2", "6÷((2)/())")]
+    [InlineData("2^3", "((2^3)/())")]
+    [InlineData("sin(30)", "((sin(30))/())")]
+    // A parenthesis written around the operand becomes the numerator's delimiter.
+    [InlineData("(1+2)", "((1+2)/())")]
+    [InlineData("((1+2))", "(((1+2))/())")]
+    // A fraction as the numerator keeps the pair of its own.
+    [InlineData("((1)/(2))", "((((1)/(2)))/())")]
+    public void TheFractionKeyWritesAFractionWithItsOwnPair(string source, string expected)
+    {
+        var edit = Apply(source, "fraction");
+        Assert.Equal(expected, edit.Text);
+        Assert.True(edit.FocusSlot);
+        Assert.Equal(expected.Length - 2, edit.SelectionStart);
+        Assert.Empty(ExpressionPreview.Create(edit.Text, true).Formula.BareFractions);
+    }
+
+    // The pair written directly after ^ or / delimits that slot. A fraction or a parenthesis
+    // opened there gets the delimiter first, so that its own pair stays its own.
+    [Theory]
+    [InlineData("3^", "fraction", "3^((()/()))", 5)]
+    [InlineData("3^", "(", "3^(())", 4)]
+    public void ATemplateOpenedWhereASlotIsStillAwaitedDelimitsTheSlotFirst(string source, string operation, string expected, int caret)
+    {
+        var edit = Apply(source, operation);
+        Assert.Equal(expected, edit.Text);
+        Assert.True(edit.FocusSlot);
+        Assert.Equal(caret, edit.SelectionStart);
+        Assert.Empty(ExpressionPreview.Create(edit.Text, true).Formula.BareFractions);
+    }
+
+    // The pair of a fraction is never drawn. Written directly before a power or a postfix
+    // sign, a fraction therefore gets the parentheses the page needs there.
+    [Theory]
+    [InlineData("21^()", 2, "fraction", "(((21)/()))^()")]
+    [InlineData("^()", 0, "fraction", "((()/()))^()")]
+    [InlineData("5!", 1, "fraction", "(((5)/()))!")]
+    [InlineData("50^2", 2, "%", "((50/100))^2")]
+    public void AFractionWrittenBeforeAPowerOrPostfixSignGetsParentheses(string source, int caret, string operation, string expected)
+    {
+        Assert.Equal(expected, Apply(source, operation, caret).Text);
+    }
+
+    [Fact]
+    public void AnEmptyFractionHasItsOwnPairAndStartsInTheNumerator()
+    {
+        var empty = Apply("", "fraction");
+        Assert.Equal("(()/())", empty.Text);
+        Assert.True(empty.FocusSlot);
+        Assert.Equal(2, empty.SelectionStart);
+        var factor = Apply("2", "fraction", 0, 0);
+        Assert.Equal("(()/())*2", factor.Text);
+    }
+
+    [Theory]
+    [InlineData("50", "(50/100)")]
+    [InlineData("2+3", "2+(3/100)")]
+    [InlineData("200*5", "200*(5/100)")]
+    [InlineData("(1+2)", "((1+2)/100)")]
+    public void APercentageIsAFractionWithItsOwnPair(string source, string expected)
+    {
+        Assert.Equal(expected, Apply(source, "%").Text);
+        Assert.Empty(ExpressionPreview.Create(expected, true).Formula.BareFractions);
+    }
+
+    // The pair of a fraction is never drawn, so an operator that needs parentheses
+    // around a fraction writes them.
+    [Theory]
+    [InlineData("x²", "(((1)/(2)))^2")]
+    [InlineData("xʸ", "(((1)/(2)))^()")]
+    [InlineData("n!", "(((1)/(2)))!")]
+    [InlineData("1/x", "(((1)/(2)))^(-1)")]
+    [InlineData("%", "((((1)/(2)))/100)")]
+    [InlineData("group", "(((1)/(2)))")]
+    public void AnOperatorOnAFractionWritesTheParenthesesThePageNeeds(string operation, string expected)
+    {
+        const string fraction = "((1)/(2))";
+        Assert.True(OperatorEditor.TryApply(fraction, fraction.Length, 0, operation, out var edit, false, 0));
+        Assert.Equal(expected, edit.Text);
+        // Parentheses that are already written are not doubled.
+        string written = "(" + fraction + ")";
+        Assert.True(OperatorEditor.TryApply(written, written.Length, 0, operation, out var again, false, 0));
+        Assert.Equal(expected, again.Text);
+    }
+
+    [Theory]
+    [InlineData("×", "((1)/(2))*")]
+    [InlineData("+", "((1)/(2))+")]
+    public void ArithmeticOnAFractionNeedsNoParentheses(string operation, string expected)
+    {
+        const string fraction = "((1)/(2))";
+        Assert.True(OperatorEditor.TryApply(fraction, fraction.Length, 0, operation, out var edit, false, 0));
+        Assert.Equal(expected, edit.Text);
+    }
+
+
+    [Theory]
+    [InlineData("1+2", "(1+2)")]
+    [InlineData("2*(1+2", "(2*(1+2))")]
+    [InlineData("sin(30", "(sin(30))")]
+    public void GroupEnclosesTheWholeRowAsOneCompletedOperand(string source, string expected)
+    {
+        var edit = Apply(source, "group");
+        Assert.Equal(expected, edit.Text);
+        Assert.Equal((expected.Length, 0), (edit.SelectionStart, edit.SelectionLength));
+        Assert.Equal((0, expected.Length), (edit.SlotStart, edit.SlotLength));
+        Assert.True(edit.CompletesOperand);
+        Assert.False(edit.FocusSlot);
+    }
+
+    [Fact]
+    public void GroupDoesNotDoubleAnExistingGroupAndOpensAnEmptyOneWhenThereIsNothingToEnclose()
+    {
+        var again = Apply("(1+2)", "group");
+        Assert.Equal("(1+2)", again.Text);
+        Assert.Equal(5, again.SelectionStart);
+        Assert.True(again.CompletesOperand);
+        var empty = Apply("", "group");
+        Assert.Equal("()", empty.Text);
+        Assert.True(empty.FocusSlot);
+        Assert.Equal(1, empty.SelectionStart);
+        // A row that still awaits an operand has no whole value to enclose.
+        Assert.Equal("1+", Apply("1+", "group").Text);
+    }
+
+    // The whole that the group key has just enclosed is the operand of the next operator:
+    // a function takes it as its argument, and its parentheses become the function's.
+    [Theory]
+    [InlineData("sin", "sin(1+2)")]
+    [InlineData("ln", "ln(1+2)")]
+    [InlineData("√", "sqrt(1+2)")]
+    [InlineData("abs", "Abs(1+2)")]
+    [InlineData("eˣ", "e^(1+2)")]
+    [InlineData("10ˣ", "10^(1+2)")]
+    public void AFunctionKeyRightAfterTheGroupKeyTakesTheGroupAsItsArgument(string operation, string expected)
+    {
+        var grouped = Apply("1+2", "group");
+        Assert.True(OperatorEditor.TryApply(grouped.Text, grouped.SelectionStart, 0, operation, out var edit, false, grouped.SlotStart));
+        Assert.Equal(expected, edit.Text);
+        Assert.Equal((expected.Length, 0), (edit.SelectionStart, edit.SelectionLength));
+        // The result is a completed value in turn, so the next operator applies to it.
+        Assert.True(edit.CompletesOperand);
+        Assert.False(edit.FocusSlot);
+        Assert.Equal(0, edit.SlotStart);
+    }
+
+    [Fact]
+    public void AFunctionKeyAnywhereElseStartsANewFactor()
+    {
+        // A parenthesis closed by hand is an ordinary factor: (1+2)sin is a product.
+        Assert.Equal("(1+2) sin()", Apply("(1+2)", "sin").Text);
+        // A completed power or percentage is not a parenthesis the group key enclosed.
+        Assert.True(OperatorEditor.TryApply("9^2", 3, 0, "sin", out var power, false, 0));
+        Assert.Equal("9^2 sin()", power.Text);
+        Assert.True(OperatorEditor.TryApply("(50/100)", 8, 0, "sin", out var percent, false, 0));
+        Assert.Equal("(50/100) sin()", percent.Text);
+        // The parenthesis key opens a parenthesis of its own.
+        var grouped = Apply("1+2", "group");
+        Assert.True(OperatorEditor.TryApply(grouped.Text, grouped.SelectionStart, 0, "(", out var paren, false, grouped.SlotStart));
+        Assert.Equal("(1+2) ()", paren.Text);
+    }
+
+    // Inside an empty parenthesis there is no operand for a postfix key but the parenthesis
+    // itself. The key applies to it, and the cursor stays inside to write its content.
+    [Theory]
+    [InlineData("x²", "()^2")]
+    [InlineData("1/x", "()^(-1)")]
+    [InlineData("n!", "()!")]
+    [InlineData("n!!", "()!!")]
+    [InlineData("^T", "()^T")]
+    [InlineData("xʸ", "()^()")]
+    public void APostfixKeyInsideAnEmptyParenthesisAppliesToTheParenthesis(string operation, string expected)
+    {
+        Assert.True(OperatorEditor.TryApplyToEmptyGroup("()", 1, operation, out var edit));
+        Assert.Equal(expected, edit.Text);
+        Assert.Equal((1, 0), (edit.SelectionStart, edit.SelectionLength));
+        Assert.Equal((1, 0), (edit.SlotStart, edit.SlotLength));
+        Assert.True(edit.FocusSlot);
+        Assert.True(OperatorEditor.TryApplyToEmptyGroup("2*()", 3, operation, out var factor));
+        Assert.Equal("2*" + expected, factor.Text);
+        Assert.Equal(3, factor.SelectionStart);
+    }
+
+    // What already stands after the parenthesis keeps applying to the result.
+    [Theory]
+    [InlineData("()^2", "x²", "(()^2)^2", 2)]
+    [InlineData("()!", "x²", "(()^2)!", 2)]
+    // A factorial already binds before the power: no parenthesis is needed for that.
+    [InlineData("()^2", "n!", "()!^2", 1)]
+    public void APostfixSignAlreadyAfterTheParenthesisAppliesToTheResult(string source, string operation, string expected, int caret)
+    {
+        Assert.True(OperatorEditor.TryApplyToEmptyGroup(source, 1, operation, out var edit));
+        Assert.Equal(expected, edit.Text);
+        Assert.Equal(caret, edit.SelectionStart);
+    }
+
+    [Theory]
+    // The parentheses of a function and the delimiters of a slot are not written parentheses.
+    [InlineData("sin()", 4)]
+    [InlineData("sqrt()", 5)]
+    [InlineData("2^()", 3)]
+    [InlineData("(()/())", 2)]
+    [InlineData("(()/())", 5)]
+    [InlineData("() yroot ()", 1)]
+    [InlineData("5 nCr ()", 7)]
+    // Nor is a parenthesis that holds something, or no parenthesis at all.
+    [InlineData("(1+2)", 3)]
+    [InlineData("(1+2)", 5)]
+    [InlineData("", 0)]
+    public void OnlyAnEmptyWrittenParenthesisTakesThePostfixKey(string source, int caret) =>
+        Assert.False(OperatorEditor.TryApplyToEmptyGroup(source, caret, "x²", out _));
+
+    [Theory]
+    [InlineData("%")][InlineData("sin")][InlineData("√")][InlineData("+")][InlineData("fraction")][InlineData("yroot")][InlineData("(")]
+    public void OtherKeysAreWrittenInsideAnEmptyParenthesis(string operation) =>
+        Assert.False(OperatorEditor.TryApplyToEmptyGroup("()", 1, operation, out _));
+
+    [Fact]
+    public void GroupEnclosesASelectionInPlace()
+    {
+        var edit = Apply("1+2*3", "group", 0, 3);
+        Assert.Equal("(1+2)*3", edit.Text);
+        Assert.Equal((5, 0), (edit.SelectionStart, edit.SelectionLength));
+        Assert.True(edit.CompletesOperand);
+        Assert.Equal("9", new CalculationEngine().Evaluate(edit.Text).Value.Code);
+    }
+
+    [Theory]
+    [InlineData("x²", "(1+2)^2")]
+    [InlineData("xʸ", "(1+2)^()")]
+    [InlineData("×", "(1+2)*")]
+    [InlineData("fraction", "((1+2)/())")]
+    [InlineData("n!", "(1+2)!")]
+    public void TheNextOperationAppliesToTheGroupedRow(string operation, string expected)
+    {
+        var grouped = Apply("1+2", "group");
+        Assert.True(OperatorEditor.TryApply(grouped.Text, grouped.SelectionStart, 0, operation, out var next, false, grouped.SlotStart));
+        Assert.Equal(expected, next.Text);
     }
 
     [Fact]
@@ -244,9 +519,6 @@ public sealed class OperatorEditorTests
         var percent = Apply("5/2", "%", 2, 1);
         Assert.Equal("5/(2/100)", percent.Text);
         Assert.Equal("250", new CalculationEngine().Evaluate(percent.Text).Value.Code);
-        var negative = Apply("2^2", "±", 0, 1);
-        Assert.Equal("(-2)^2", negative.Text);
-        Assert.Equal("4", new CalculationEngine().Evaluate(negative.Text).Value.Code);
         var add = Apply("2^3+1", "+", 2, 1);
         Assert.Equal("2^(3+)+1", add.Text);
         Assert.True(add.FocusSlot);
@@ -393,7 +665,7 @@ public sealed class OperatorEditorTests
     [InlineData("+", true)][InlineData("−", true)][InlineData("÷", true)]
     [InlineData("x²", true)][InlineData("xʸ", true)][InlineData("n!", true)]
     [InlineData("fraction", true)][InlineData("sin", false)][InlineData("√", false)]
-    [InlineData("(", false)][InlineData("±", false)][InlineData("matrix", false)]
+    [InlineData("(", false)][InlineData("group", false)][InlineData("matrix", false)]
     [InlineData("eˣ", false)][InlineData("10ˣ", false)]
     public void AnswerContinuationDependsOnKeyGrammar(string key, bool expected)
     {

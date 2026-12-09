@@ -3,7 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace NaturplayCalculator.Desktop.Controls;
 
-internal sealed class ExpressionTextBox : TextBox
+internal sealed partial class ExpressionTextBox : TextBox
 {
     public bool SuppressClearButton { get; set; }
 

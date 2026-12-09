@@ -1,5 +1,7 @@
 # .NET 10、WinUI 3 与跨平台边界
 
+> 注：本文件记录迁移历史。旧 WinUI 页面与 `Naturplay.Tex.WinUI` 已被两平台共用的 `NaturplayCalculator.Desktop` 界面取代，见 [XAML 与界面状态](ui-architecture.md)。
+
 项目先按 [UWP 现代 .NET 迁移指南](https://learn.microsoft.com/zh-cn/windows/uwp/dotnet-native/modernize-uwp-apps-with-dotnet) 升级运行时，再迁移到 WinUI 3。当前 Windows 宿主为 .NET 10 + Windows App SDK 2.6.5 + MSIX 桌面应用，使用 Microsoft.UI.Xaml，已不再使用 UWP XAML 或 AppContainer。WinUI 3 本身仍是 Windows UI；跨平台复用来自下列独立库。
 
 ## 项目与复用

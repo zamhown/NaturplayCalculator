@@ -12,17 +12,24 @@ public sealed partial class MainView
     private Color SystemColor(string name)
     {
         if (!systemColors.TryGetValue(name, out var color))
-            systemColors[name] = color = MacWindowIntegration.ResolveSystemColor(name, theme);
+            systemColors[name] = color = NativeWindow.ResolveSystemColor(name, theme);
         return color;
     }
 
     private SolidColorBrush SystemBrush(string name) => new(SystemColor(name));
     private SolidColorBrush TransparentBrush() => SystemBrush("clearColor");
 
+    // An empty operand slot and the placeholder on a key face are one solid, translucent block.
+    private Color SlotColor()
+    {
+        var ink = SystemColor("labelColor");
+        return Color.FromArgb((byte)Math.Round(ink.A * .3), ink.R, ink.G, ink.B);
+    }
+
     private void UpdateSystemPalette()
     {
         systemColors.Clear();
-        appearanceFingerprint = MacWindowIntegration.AppearanceFingerprint(theme);
+        appearanceFingerprint = NativeWindow.AppearanceFingerprint(theme);
 
         // Give Uno's menus, dialogs and text controls the same AppKit palette
         // as the custom canvas. Keep NSColor's alpha, including system fills.

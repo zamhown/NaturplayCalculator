@@ -12,8 +12,8 @@ public sealed class WorkspaceEditorStateTests
     public void UndoAndRedoRestoreTheExactImmutableEditorSnapshot()
     {
         using var workspace = new CalculatorWorkspace();
-        workspace.Edit("8/2^2");
-        var squaredOperand = new Marker("8/2^2", "completed right operand", 5);
+        workspace.Edit("(8/2^2)");
+        var squaredOperand = new Marker("(8/2^2)", "completed right operand", 5);
         workspace.EditorState = squaredOperand;
         workspace.Edit("8/2^2*3");
         var appendedFactor = new Marker("8/2^2*3", "root", 7);
@@ -30,20 +30,20 @@ public sealed class WorkspaceEditorStateTests
     [Fact]
     public void IdenticalDraftsCanRestoreDifferentEditorStatesAcrossARealSettingEdit()
     {
-        using var workspace = new CalculatorWorkspace(new CalculatorSession { Draft = "8/2^2" });
-        var operandEnd = new Marker("8/2^2", "completed right operand", 5);
+        using var workspace = new CalculatorWorkspace(new CalculatorSession { Draft = "(8/2^2)" });
+        var operandEnd = new Marker("(8/2^2)", "completed right operand", 5);
         workspace.EditorState = operandEnd;
         bool originalRadians = workspace.Session.DraftUseRadians;
         workspace.SetRadians(!originalRadians);
-        var denominator = new Marker("8/2^2", "exponent", 5);
+        var denominator = new Marker("(8/2^2)", "exponent", 5);
         workspace.EditorState = denominator;
 
         Assert.True(workspace.Undo());
-        Assert.Equal("8/2^2", workspace.Session.Draft);
+        Assert.Equal("(8/2^2)", workspace.Session.Draft);
         Assert.Equal(originalRadians, workspace.Session.DraftUseRadians);
         Assert.Same(operandEnd, workspace.EditorState);
         Assert.True(workspace.Redo());
-        Assert.Equal("8/2^2", workspace.Session.Draft);
+        Assert.Equal("(8/2^2)", workspace.Session.Draft);
         Assert.Equal(!originalRadians, workspace.Session.DraftUseRadians);
         Assert.Same(denominator, workspace.EditorState);
     }
@@ -51,11 +51,11 @@ public sealed class WorkspaceEditorStateTests
     [Fact]
     public void NavigationAloneNeitherAddsAnUndoStepNorChangesTheSavedSession()
     {
-        using var workspace = new CalculatorWorkspace(new CalculatorSession { Draft = "8/2^2" });
+        using var workspace = new CalculatorWorkspace(new CalculatorSession { Draft = "(8/2^2)" });
         string original = workspace.Snapshot();
-        workspace.EditorState = new Marker("8/2^2", "root", 5);
-        workspace.EditorState = new Marker("8/2^2", "exponent", 5);
-        workspace.Edit("8/2^2", WorkspaceEditContext.Preserve);
+        workspace.EditorState = new Marker("(8/2^2)", "root", 5);
+        workspace.EditorState = new Marker("(8/2^2)", "exponent", 5);
+        workspace.Edit("(8/2^2)", WorkspaceEditContext.Preserve);
         Assert.False(workspace.CanUndo);
         Assert.False(workspace.CanRedo);
         Assert.Equal(original, workspace.Snapshot());

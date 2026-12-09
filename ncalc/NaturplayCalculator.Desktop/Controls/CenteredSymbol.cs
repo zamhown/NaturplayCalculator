@@ -1,39 +1,47 @@
+using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using SkiaSharp;
 
 namespace NaturplayCalculator.Desktop.Controls;
 
-/// <summary>Centers a standalone symbol's ink, rather than its font's line box.</summary>
-internal sealed class CenteredSymbol : TextBlock
+/// <summary>Centers a standalone symbol's ink, rather than its font's line box.
+/// A behavior of a plain TextBlock: WinUI seals TextBlock.</summary>
+internal static class CenteredSymbol
 {
-    private (double Height, double Baseline, double Size, string Family, ushort Weight, string Text) measured;
-    public double InkWidth { get; private set; }
-
-    public CenteredSymbol()
+    private sealed class Ink
     {
-        TextAlignment = Microsoft.UI.Xaml.TextAlignment.Center;
-        LayoutUpdated += (_, _) => AlignInk();
+        public (double Height, double Baseline, double Size, string Family, ushort Weight, string Text) Measured;
+        public double Width;
+    }
+    private static readonly ConditionalWeakTable<TextBlock, Ink> Symbols = new();
+
+    public static TextBlock Create()
+    {
+        var label = new TextBlock { TextAlignment = Microsoft.UI.Xaml.TextAlignment.Center };
+        var ink = new Ink();
+        Symbols.Add(label, ink);
+        label.LayoutUpdated += (_, _) => AlignInk(label, ink);
+        return label;
     }
 
-    private void AlignInk()
-    {
-        if (ActualHeight <= 0 || BaselineOffset <= 0 || string.IsNullOrEmpty(Text)) return;
-        var current = (ActualHeight, BaselineOffset, FontSize, FontFamily.Source, FontWeight.Weight, Text);
-        if (current == measured) return;
-        measured = current;
+    /// <summary>The symbol's ink width, once it has been measured; 0 for other text.</summary>
+    public static double InkWidth(TextBlock label) => Symbols.TryGetValue(label, out var ink) ? ink.Width : 0;
 
-        using var typeface = SKTypeface.FromFamilyName(FontFamily.Source,
-            new SKFontStyle((SKFontStyleWeight)FontWeight.Weight, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright));
-        using var font = new SKFont(typeface, (float)FontSize) { Subpixel = true };
-        float advance = font.MeasureText(Text, out var ink);
-        InkWidth = ink.Width;
-        // BaselineOffset comes from Uno's arranged text. Viewbox subsequently
+    private static void AlignInk(TextBlock label, Ink state)
+    {
+        if (label.ActualHeight <= 0 || label.BaselineOffset <= 0 || string.IsNullOrEmpty(label.Text)) return;
+        var current = (label.ActualHeight, label.BaselineOffset, label.FontSize, label.FontFamily.Source, label.FontWeight.Weight, label.Text);
+        if (current == state.Measured) return;
+        state.Measured = current;
+
+        var ink = InkMeter.Measure(label.Text, label.FontFamily.Source, label.FontWeight.Weight, label.FontSize);
+        state.Width = ink.Right - ink.Left;
+        // BaselineOffset comes from the arranged text. Viewbox subsequently
         // scales both the glyph and this correction, including in narrow keys.
-        RenderTransform = new TranslateTransform
+        label.RenderTransform = new TranslateTransform
         {
-            X = (advance - ink.Left - ink.Right) / 2,
-            Y = ActualHeight / 2 - BaselineOffset - (ink.Top + ink.Bottom) / 2
+            X = (ink.Advance - ink.Left - ink.Right) / 2,
+            Y = label.ActualHeight / 2 - label.BaselineOffset - (ink.Top + ink.Bottom) / 2
         };
     }
 }

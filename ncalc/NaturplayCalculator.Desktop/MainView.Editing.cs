@@ -12,8 +12,8 @@ public sealed partial class MainView
     private Button? undoButton, redoButton;
     private EditorSymbol? menuSymbol;
     private Grid? editingTools;
-    private BrandMark? aboutMark;
     private Grid? replayPad;
+    private Border? padCapsule;
     private readonly List<EditorSymbol> directionSymbols = new();
     private readonly List<RepeatButton> directionButtons = new();
     private readonly List<EditorSymbol> editingSymbols = new();
@@ -57,27 +57,28 @@ public sealed partial class MainView
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition());
-        undoButton = EditingButton(EditorSymbolKind.Undo, "撤销  ⌘Z", UndoEdit);
+        undoButton = EditingButton(EditorSymbolKind.Undo, Keys("撤销  ⌘Z"), UndoEdit);
         row.Children.Add(undoButton);
-        var pad = replayPad = new Grid { Background = TransparentBrush() };
-        foreach (double width in new[] { 1.0, 1.2, 1 }) pad.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width, GridUnitType.Star) });
-        foreach (double height in new[] { 1.0, .8, 1 }) pad.RowDefinitions.Add(new RowDefinition { Height = new GridLength(height, GridUnitType.Star) });
-        var left = DirectionButton(EditorSymbolKind.Previous, VirtualKey.Left, "向左移动；结果后编辑原式末尾");
-        Grid.SetRowSpan(left, 3); pad.Children.Add(left);
-        var right = DirectionButton(EditorSymbolKind.Next, VirtualKey.Right, "向右移动；结果后编辑原式开头");
-        Grid.SetColumn(right, 2); Grid.SetRowSpan(right, 3); pad.Children.Add(right);
-        var up = DirectionButton(EditorSymbolKind.ChevronUp, VirtualKey.Up, "向上移动；结果后查看更早记录");
-        Grid.SetColumn(up, 1); pad.Children.Add(up);
-        var down = DirectionButton(EditorSymbolKind.ChevronDown, VirtualKey.Down, "向下移动；结果后查看较新记录");
-        Grid.SetColumn(down, 1); Grid.SetRow(down, 2); pad.Children.Add(down);
-        var about = Button("", () => _ = ShowHelpAsync(), "Naturplay 使用说明与快捷键");
-        about.Padding = new Thickness(0);
-        about.HorizontalAlignment = HorizontalAlignment.Stretch; about.VerticalAlignment = VerticalAlignment.Stretch;
-        about.Content = aboutMark = new BrandMark { Foreground = SystemBrush("secondaryLabelColor") };
-        ToolTipService.SetToolTip(about, "Naturplay · 使用说明与快捷键");
-        Grid.SetColumn(about, 1); Grid.SetRow(about, 1); pad.Children.Add(about);
+        // The four arrows share one capsule between undo and redo, level with the
+        // control capsules on either side. Help lives in the ≡ menu.
+        var pad = replayPad = new Grid();
+        padCapsule = new Border { Background = ControlFill(), IsHitTestVisible = false };
+        Grid.SetColumnSpan(padCapsule, 4); pad.Children.Add(padCapsule);
+        foreach (var (kind, direction, help) in new[]
+        {
+            (EditorSymbolKind.Previous, VirtualKey.Left, "向左移动；结果后编辑原式末尾"),
+            (EditorSymbolKind.ChevronUp, VirtualKey.Up, "向上移动；结果后查看更早记录"),
+            (EditorSymbolKind.ChevronDown, VirtualKey.Down, "向下移动；结果后查看较新记录"),
+            (EditorSymbolKind.Next, VirtualKey.Right, "向右移动；结果后编辑原式开头")
+        })
+        {
+            var arrow = DirectionButton(kind, direction, help);
+            pad.ColumnDefinitions.Add(new ColumnDefinition());
+            Grid.SetColumn(arrow, pad.ColumnDefinitions.Count - 1);
+            pad.Children.Add(arrow);
+        }
         Grid.SetColumn(pad, 1); row.Children.Add(pad);
-        redoButton = EditingButton(EditorSymbolKind.Redo, "重做  ⇧⌘Z", RedoEdit);
+        redoButton = EditingButton(EditorSymbolKind.Redo, Keys(OnWindows("重做  ⇧⌘Z", "重做  ⌘Y")), RedoEdit);
         Grid.SetColumn(redoButton, 2); row.Children.Add(redoButton);
         UpdateEditorTools(); UpdateEditorToolSizes();
         return row;
@@ -87,7 +88,7 @@ public sealed partial class MainView
     {
         var button = new RepeatButton
         {
-            Style = (Style)Application.Current.Resources["InstrumentDirectionStyle"], Delay = 400, Interval = 75,
+            Style = NativeWindow.Style("InstrumentDirectionStyle"), Delay = 400, Interval = 75,
             Background = TransparentBrush(), BorderBrush = TransparentBrush(), BorderThickness = new Thickness(0),
             Padding = new Thickness(0), MinWidth = 0, MinHeight = 0, CornerRadius = new CornerRadius(5),
             HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch
@@ -105,8 +106,8 @@ public sealed partial class MainView
         var button = Button("", action, help);
         var glyph = new EditorSymbol(kind, SystemBrush("labelColor"));
         editingSymbols.Add(glyph); button.Content = glyph;
-        button.Padding = new Thickness(0); button.Margin = new Thickness(2, 0, 2, 0);
-        button.HorizontalAlignment = HorizontalAlignment.Stretch; button.VerticalAlignment = VerticalAlignment.Stretch;
+        button.Padding = new Thickness(0);
+        button.HorizontalAlignment = HorizontalAlignment.Center; button.VerticalAlignment = VerticalAlignment.Center;
         ToolTipService.SetToolTip(button, help);
         return button;
     }
@@ -116,26 +117,38 @@ public sealed partial class MainView
         UpdateMenuSymbolSize();
         // The navigation rectangle is in design units. Glyphs use the key type
         // scale, so they stay legible in a small window yet fit their own row.
-        double type = layout.TypeScale, width = layout.Navigation.Width, height = layout.Navigation.Height;
-        if (editingTools != null) { editingTools.MaxWidth = Math.Clamp(width, 0, 260); editingTools.Height = Math.Max(0, height - 4); }
-        if (replayPad != null) { replayPad.Width = Math.Clamp(width * .46, 64, 120); replayPad.Height = Math.Max(0, height - 6); }
-        if (aboutMark != null) aboutMark.Width = aboutMark.Height = Math.Max(1, Math.Min(18 * type, (height - 8) * .4));
-        double icon = Math.Max(1, Math.Min(20 * type, (height - 8) * .5));
+        double type = layout.TypeScale, width = Math.Min(layout.Navigation.Width, 260), control = ControlHeight(layout.Navigation.Height);
+        double pad = Math.Clamp(width * .56, 104, 196), side = Math.Max(1, Math.Min(control, (width - pad) / 2 - 2));
+        if (editingTools != null) { editingTools.MaxWidth = width; editingTools.Height = control; }
+        if (replayPad != null) { replayPad.Width = pad; replayPad.Height = control; }
+        if (padCapsule != null) padCapsule.CornerRadius = new CornerRadius(control / 2);
+        foreach (var button in directionButtons)
+        {
+            button.Margin = new Thickness(KeyCapInset);
+            button.CornerRadius = new CornerRadius(Math.Max(0, control / 2 - KeyCapInset));
+        }
+        // Undo and redo are round, like the ends of the capsule between them.
+        foreach (var button in new[] { undoButton, redoButton })
+            if (button != null) { button.Width = button.Height = side; button.CornerRadius = new CornerRadius(side / 2); }
+        double icon = Math.Max(1, Math.Min(20 * type, control * .5));
         foreach (var symbol in editingSymbols) symbol.Width = symbol.Height = icon;
-        double arrow = Math.Max(1, Math.Min(20 * type, (height - 8) / 2.8));
+        double arrow = icon * .9;
         foreach (var symbol in directionSymbols) symbol.Width = symbol.Height = arrow;
     }
 
     private void UpdateMenuSymbolSize()
     {
-        if (menuSymbol == null || equalsKey == null || KeyLabel(equalsKey) is not CenteredSymbol { InkWidth: > 0 } label) return;
+        if (menuSymbol == null || equalsKey == null) return;
+        var label = KeyLabel(equalsKey);
+        double inkWidth = CenteredSymbol.InkWidth(label);
+        if (inkWidth <= 0) return;
         var box = (Viewbox)equalsKey.Content;
         double shrink = label.ActualWidth > 0 && label.ActualHeight > 0
             ? Math.Min(1, Math.Min(box.ActualWidth / label.ActualWidth, box.ActualHeight / label.ActualHeight)) : 1;
         if (shrink <= 0) return;
         // The vector's round caps occupy 19.6 of its 20 design units. The toolbar
         // is scaled by ToolbarScale, so divide it out to match the visible ink.
-        menuSymbol.Width = label.InkWidth * shrink * 20 / 19.6 / layout.ToolbarScale;
+        menuSymbol.Width = inkWidth * shrink * 20 / 19.6 / layout.ToolbarScale;
         menuSymbol.Height = menuSymbol.Width * .8;
     }
 
@@ -145,7 +158,7 @@ public sealed partial class MainView
         if (undoButton != null) undoButton.IsEnabled = available && workspace.CanUndo;
         if (redoButton != null) redoButton.IsEnabled = available && workspace.CanRedo;
         foreach (var direction in directionButtons) direction.IsEnabled = available;
-        if (nativeEditMenuInstalled) MacEditMenu.Update(available && workspace.CanUndo, available && workspace.CanRedo);
+        if (nativeEditMenuInstalled) NativeEditMenu.Update(available && workspace.CanUndo, available && workspace.CanRedo);
     }
 
     private void UndoEdit() => RestoreEdit(false);
@@ -201,10 +214,10 @@ public sealed partial class MainView
         var menu = new MenuFlyout();
         MenuItem(menu, "上一个公式位置  ←", () => MoveInputCaret(-1));
         MenuItem(menu, "下一个公式位置  →", () => MoveInputCaret(1));
-        MenuItem(menu, "复制选中内容  ⌘C", CopyFormulaSelection);
-        MenuItem(menu, "粘贴  ⌘V", () => _ = PasteFormulaAsync());
-        MenuItem(menu, "全选  ⌘A", SelectAllFormula);
-        MenuItem(menu, "文本编辑…  ⌘L", () => _ = ShowSourceEditorAsync());
+        MenuItem(menu, Keys("复制为 TeX  ⌘C"), CopyFormulaSelection);
+        MenuItem(menu, Keys("粘贴  ⌘V"), () => _ = PasteFormulaAsync());
+        MenuItem(menu, Keys("全选  ⌘A"), SelectAllFormula);
+        MenuItem(menu, Keys("文本编辑…  ⌘L"), () => _ = ShowSourceEditorAsync());
         return menu;
     }
 }

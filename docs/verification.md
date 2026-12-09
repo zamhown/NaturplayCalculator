@@ -1,4 +1,74 @@
 # Windows 验收
+
+## 2026-12-10 手写页：空答案栏隐藏、编辑区延伸到标题栏、文案
+
+- 改动：答案栏没有内容时不出现；公式页向上延伸到窗口顶端，标题栏透明地盖在上面（共享代码，Windows 与 macOS 相同），系统按钮、置顶按钮和拖动区域不变，算式不会被带到标题栏下面（`SheetLayout.Reveal` 的 `top`，测试先写）；空白页第二行改为“键盘、按键、手写都可以”。
+- 实际执行：`check.ps1 -CoreOnly -Configuration Release`（1,846 项）、macOS 项目 Release 编译（未在 Mac 上运行）、x64 Release Native AOT 构建与 MSIX 包检查、`check-aot.ps1`、`check-repo.ps1`、`git diff --check`。
+- 界面检查（独立身份 Debug 构建的离屏渲染）：手写页的方格一直铺到窗口顶端，置顶按钮浮在上面；空白时没有底栏；写出 `7+4` 后答案栏出现并显示 `= 11`；普通模式的空白页位置不变，文案为新文案。
+- 未验证：真实窗口里系统按钮与拖动区域的手感（离屏渲染里没有系统按钮）、macOS 上的渲染与运行。
+
+## 2026-12-10 手写页的布局：纸面与答案栏
+
+- 起因：备选读法和答案按固定坐标摆在纸面上，答案假设只有一行高，两者都不看纸面上的内容，于是互相遮挡，高的结果被工具栏截掉。
+- 改动：手写页分成纸面和答案栏两部分，固定元素只进答案栏，高度随内容；算式留在写下的位置，视图只移动必要的距离。规则见 [手写输入](handwriting.md) 的“纸面与答案栏”，由 `SheetLayout` 实现，测试先写（`SheetLayoutTests` 7 项，`Place` 的测试按新规则改写）。
+- 实际执行：`check.ps1 -CoreOnly -Configuration Release`（1,845 项）、macOS 项目 Release 编译（未在 Mac 上运行）、x64 Release Native AOT 构建与 MSIX 包检查、`check-aot.ps1`、`check-repo.ps1`、`git diff --check`。
+- 界面检查（独立身份 Debug 构建的离屏渲染，笔画与按键由程序注入）：写在纸面底部的算式与“也可能是”不再重叠；三层高的符号结果完整显示，答案栏随之变高，纸上的算式仍完整可见；写在底部的 `7+4` 追加 `÷3` 后答案栏因分数结果变高，算式被上移到可见范围；很长的算式按可见纸面的宽度缩小；很长的结果在答案栏里可横向滚动。
+- 未验证：真实书写时视图移动的观感、窗口缩放、横屏布局、触摸滚动答案栏、macOS 上的运行。
+
+## 2026-12-10 手写：备选读法、笔画证据、光标
+
+- 新增：识别后可点选的备选读法；由笔画形状与位置得出的证据（没有对应笔迹的记号不读出，抬高的小符号按上标处理）；手写模式下显示编辑器光标并可轻点定位，手写、按键、键盘可混用；空白页文案改为“敲键盘、点下面的按键，或者提笔手写，怎么顺手怎么来”。说明见 [手写输入](handwriting.md)。
+- 实际执行：`check.ps1 -CoreOnly -Configuration Release`（1,838 项，证据、备选与上标的测试先写）、评测 `run`（random 257/300，此前 247；其余套件全部读对）、macOS 项目 Release 编译（未在 Mac 上运行）、x64 Release Native AOT 构建与 MSIX 包检查、`check-aot.ps1`、`check-repo.ps1`、`test-scripts.ps1`、`git diff --check`。
+- 界面检查（独立身份 Debug 构建的离屏渲染，笔画由程序注入）：`7` 右上方的小 `4` 读成 7 的 4 次方并预计算 2401；随后按键 `+ 2` 接在末尾，纸面显示光标；轻点已排版的 `7` 后光标移到它前面，再按 `1` 插入在那里；一个写得像 Z 的 2 被读成 `7.4`，“也可能是”给出 `2.4`，点选后替换，原读法成为备选；继续输入后备选消失。
+- 未验证：真实的触摸、笔与鼠标书写和轻点、过渡动画的观感、ARM64、macOS 上的运行。
+
+## 2026-12-09 手写输入
+
+- 新增独立识别包 `Naturplay.Handwriting`（含模型分片、构建期拼接）与评测工程；计算器新增手写模式。设计、措施与评测基线见 [手写输入](handwriting.md)。
+- 实际执行：`check.ps1 -CoreOnly -Configuration Release`（共享测试含真实模型识别）、评测 `run`（public 70/70、composed 24/24、decimal 8/8、box 8/8、typeset 41/41、continued 12/12、random 247/300）、macOS 项目 Release 编译（未在 Mac 上运行）、x64 与 x86 的 Release Native AOT 构建与 MSIX 包检查（x64 含模型与运行库共 264 MB，x86 不含）、`check-aot.ps1`、`check-repo.ps1`、`git diff --check`。
+- 界面检查：独立身份 Debug 构建的离屏渲染中注入笔画，`7+4` 被读出并排版在书写位置、预计算显示 11；接着写 `−7` 得到 `7+4−7`；在整式下方画一条横线得到分母为空位的分数。
+- 未验证：真实的触摸、笔与鼠标书写（笔画是程序注入的）、morph 过渡的观感、划掉与重写手势的真实手感、ARM64、macOS 上的运行。
+- 依赖：Microsoft.ML.OnnxRuntime 1.32.0；评测工程另用 Parquet.Net 5.0.2 与 Snappier 1.3.3。各工程的锁文件（含 Debug 与 osx）已更新。
+
+## 2026-12-08 纸面只显示当前算式；预计算
+
+- 纸面移除过往计算；编辑时下一行显示预计算（工作线程、弱化显示、可关闭、默认打开）；数值与符号互换时，按过等号则重新计算，否则只更新预计算；“过程”默认显示并保存。说明见 [macOS 文档](macos.md) 末节。
+- 实际执行：`check.ps1 -CoreOnly -Configuration Release`（1737 项通过）、macOS 项目 Release 编译（0 警告 0 错误，未在 Mac 上运行）、x64 Release Native AOT 构建与 MSIX 包检查、`check-aot.ps1`、`check-repo.ps1`、`git diff --check`。
+- 界面检查：独立身份 Debug 构建的离屏渲染中，`⅓+⅙` 编辑时显示弱化的 `= 0.5`，切到符号后变为 `= ½`，按等号得到 `= ½`，再切回数值自动重算出过程与 `= 0.5`；纸面上没有之前的计算。未验证：真实窗口中连续输入时的观感与耗时较长的算式。
+
+## 2026-12-08 整体键之后的一元运算
+
+- 函数键紧跟整体键时把刚括好的整体作为参数（`1+2` `(▮)` `sin` 得到 `sin(1+2)`）；空括号里的后缀键作用于括号本身（`(▮)` `x²` 得到 `(▮)²`，光标留在括号里）。规则见 [macOS 文档的“占位块与整体键”](macos.md)。
+- 实际执行：`check.ps1 -CoreOnly -Configuration Release`（1723 项通过）、macOS 项目 Release 编译（0 警告 0 错误，未在 Mac 上运行）、x64 Release Native AOT 构建与 MSIX 包检查、`check-aot.ps1`、`check-repo.ps1`、`git diff --check`。
+- 界面检查：Release AOT 预览经真实按钮输入后读取已保存的算式，`1+2` `(▮)` `sin` 存为 `sin(1+2)`，`sin(1+2)` 再按平方存为 `sin(1+2)^2`；`(▮)` `x²` 存为 `()^2`，再输入 `1+2` `)` `+3` 存为 `(1+2)^2+3`；未新增错误日志。未验证：实体键盘路径与 x86／ARM64。
+
+## 2026-12-08 所见即所得：页面与存储一一对应
+
+- 页面逐一显示源码里的括号，只有二维槽的定界对与分数的自带对不画；键盘写出的分数一律带自带对；括号成对写入、成对删除；复制输出 TeX、粘贴读回；历史与纸带显示结构化算式；占位块居中。规则与测试见 [macOS 文档的“所见即所得”](macos.md)。
+- 实际执行：`check.ps1 -CoreOnly -Configuration Release`（1667 项通过，含 1600 个随机算式的往返与 11 个种子的随机按键）、macOS 项目 Release 编译（0 警告 0 错误，未在 Mac 上运行）、x64 Release Native AOT 构建与 MSIX 包检查、`check-aot.ps1`、`check-repo.ps1`、`git diff --check`。
+- 界面检查：独立身份 Debug 构建的离屏渲染中，`9+(((((6` 显示五层括号，全选后复制路径给出的文本是对应的 TeX；`(▮)`、`|▮|` 键面的占位块居中；纸带与历史列表显示结构化算式。
+- 未验证：真实剪贴板上的复制与粘贴（测试只走到写入剪贴板之前，避免覆盖用户剪贴板）、实体键盘的 `(`、`)`、`^` 与 Ctrl+C/X/V 的实际按键、真实 Acrylic 下的观感、x86／ARM64。“复制结果”（⌘⇧C）仍复制可继续计算的线性文本，本轮未改。
+
+## 2026-12-08 占位块、自然显示与整体键
+
+- 占位符改为实心半透明块并关闭 XAML 公式元素的布局取整；纸面括号只在需要时出现，函数参数、空槽与百分号按手写习惯显示；`(-)` 键换成整体键，减号兼作负号；详见 [macOS 文档](macos.md)。
+- 实际执行：`check.ps1 -CoreOnly -Configuration Release`（1395 项通过）、macOS 项目 Release 编译（0 警告 0 错误，未在 Mac 上运行）、x64 Release Native AOT 构建与 MSIX 包检查、`check-aot.ps1`、`check-repo.ps1`。
+- 界面检查：独立身份 Debug 构建的离屏渲染中，键面与纸面的占位块边缘清晰并与分数线、括号对齐；整体键得到 `(1+2)`，`sin 30` 不带括号。未验证：真实 Acrylic 下的观感、实体键盘输入减号的实际按键路径、x86／ARM64。
+
+## 2026-12-08 键盘改为分区卡片（两端共用）
+
+- 键盘改为不透明仪表底板上的圆角分区卡片、胶囊控制行和无衬线键面文字，设计见 [macOS 文档的“分区卡片”](macos.md)。
+- 实际执行：`check.ps1 -CoreOnly -Configuration Release`（1321 项通过）、x64 Release Native AOT 构建与 MSIX 包检查、`check-aot.ps1`、`check-repo.ps1`；macOS 项目在 Windows 上 Release 编译 0 警告 0 错误，未在 Mac 上运行。
+- 界面检查：独立身份的 Debug 构建加仅测试注入的离屏渲染，查看了深色／浅色、竖屏／横屏／窄长／最小窗口、2nd 层、符号模式、悬停与按下状态。Release AOT 预览 1.13.96.12 实际启动，经真实按钮输入 `7×6−2=` 得到 `40`，未新增错误日志。
+- 修复：共享滑行键帽在 WinUI 上从未显示（宽高动画从未设定的 NaN 开始），此前字形键没有悬停反馈。
+- 未验证：离屏渲染不含 Acrylic，真实材质下的观感、指针实际滑行、DPI 切换、画中画下的卡片观感以及 x86／ARM64。
+
+## 2026-12-07 Windows 改用与 Mac 相同的界面
+
+- Windows 宿主编译 `NaturplayCalculator.Desktop` 的界面源码，整扇窗口使用 `DesktopAcrylicBackdrop`；旧 `MainPage`、对话框、SVG 键面、`NatureModel`、`Naturplay.Tex.WinUI`、`CalculationPresentation` 与 `DisplayToolsState` 已移除。
+- 实际执行：`check.ps1 -CoreOnly -Configuration Release`、x64 Debug 构建、x64 Release Native AOT 构建与 MSIX 包检查（含 STIX Two 字体与许可）、`check-aot.ps1`、`check-repo.ps1`、`test-scripts.ps1`；macOS 项目在 Windows 上完成 Debug／Release 编译，未在 Mac 上运行。
+- 独立身份 `NaturplayCalculator.WinUI3.Surface`（Debug）与 `NaturplayCalculator.WinUI3.Preview`（Release AOT）实际启动；UI 自动化读回的控件布局与 Mac 一致，经真实键盘按钮输入 `7×6−2=` 得到 `40`。本机会话的屏幕截取只能得到空白画面（旧版同样如此），界面图改用应用内 `RenderTargetBitmap` 离屏渲染，不含 Acrylic 材质。Acrylic 观感、悬停／按压、物理键盘、输入法、DPI 切换与 x86／ARM64 仍需实机验收。
+
 ## 2026-11-14 控件反馈与触屏底栏修正
 
 - 工具栏局部覆盖禁用背景及边框为透明，保留系统按钮禁用前景色和交互；实际窗口观察确认下一条、删除按钮不再显示灰色底板。

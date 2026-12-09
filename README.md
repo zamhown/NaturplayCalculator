@@ -1,6 +1,6 @@
 # Naturplay Calculator
 
-Windows WinUI 3 / macOS Uno 自然书写计算器，支持数值计算、符号计算、复数、矩阵、统计，以及 JSON / XML 树形查看器。Mac 版使用 AppKit 原生系统毛玻璃，复用相同计算与公式排版内核。
+Windows WinUI 3 / macOS Uno 自然书写计算器，支持数值计算、符号计算、复数、矩阵、统计，以及 JSON / XML 树形查看器。Windows 与 Mac 共用同一套计算器界面源码：Windows 窗口背后使用系统 Acrylic 毛玻璃，Mac 使用 AppKit 原生毛玻璃；两者复用相同的计算与公式排版内核。
 
 [开发与验证](docs/development.md) · [macOS 构建与验收](docs/macos.md) · [文档导航](docs/README.md) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md)
 
@@ -40,7 +40,7 @@ Windows WinUI 3 / macOS Uno 自然书写计算器，支持数值计算、符号�
 
 ## 构建和测试
 
-项目先按 [微软的 UWP 现代 .NET 迁移指南](https://learn.microsoft.com/zh-cn/windows/uwp/dotnet-native/modernize-uwp-apps-with-dotnet) 升级到 .NET 10，现已进一步迁移为 WinUI 3 / Windows App SDK 2.6.5。Windows 界面使用 `SystemBackdropElement` 和 `DesktopAcrylicController`，分别为显示区与按键区提供窗口背后的 Acrylic，沿用原主题色以及 0.6 / 0.9 的 TintOpacity。新旧渲染管线的最终外观尚待实机对比，不能据参数相同认定像素级一致。
+项目先按 [微软的 UWP 现代 .NET 迁移指南](https://learn.microsoft.com/zh-cn/windows/uwp/dotnet-native/modernize-uwp-apps-with-dotnet) 升级到 .NET 10，现已进一步迁移为 WinUI 3 / Windows App SDK 2.6.5。Windows 界面与 Mac 版编译同一份 `NaturplayCalculator.Desktop` 界面源码（纸面、键台、动效、纸带、菜单与公式编辑），只有平台边界不同；整扇窗口使用 `DesktopAcrylicBackdrop`（系统 Acrylic），关闭“系统毛玻璃”时改用不透明窗口色。AppKit 语义色在 Windows 上由 `SystemPalette` 按主题、强调色和高对比度解析；公式使用随包附带的 STIX Two 字体（SIL OFL 1.1，许可见 `ncalc/NaturplayCalculator/Assets/Fonts/OFL.txt`），与 Mac 系统自带的 STIX Two 相同。快捷键按 Windows 习惯显示为 Ctrl / Alt / Shift。
 
 完整构建需要 Windows、Visual Studio 2026 的 Windows 应用开发工具与 C++ 桌面开发工具（Native AOT 链接器）、Windows SDK `10.0.26100.0` 和 .NET 10 SDK。本地验证版本为 SDK `10.0.403`；`global.json` 以 10.0.403 为基线，允许同一功能版本内的稳定补丁。最低系统版本为 Windows 10 `19041`。支持的应用架构为 `x64`、`x86`、`ARM64`，不再提供 ARM32。
 
@@ -83,16 +83,15 @@ CI 位于 `.github/workflows/ci.yml`：仓库与工作流检查、三系统可�
 | `NaturplayCalculator.Core/Expressions` | 两种模式共用的解析器、不可变表达式树、规范代码、文本及 TeX 输出协议 |
 | `Naturplay.Tex` | 独立 TeX 解析、公式布局、绘图指令、源码定位、光标编辑模型及 SVG 导出；无计算或 Windows 依赖 |
 | `NaturplayCalculator.Presentation` | 无 Windows 依赖的公式光标映射，连接计算内核与 TeX 排版；宿主和测试引用同一程序集 |
-| `Naturplay.Tex.WinUI` | Windows 原生公式控件、字体度量和键盘 / 指针适配；只依赖 TeX 内核、WinUI 3 与 Win2D |
+| `Naturplay.Handwriting` | 手写公式识别包：笔画光栅化、文法约束解码、TexTeller 3 模型（ONNX Runtime，本机运行），见 [手写输入](docs/handwriting.md) |
+| `Naturplay.Handwriting.Evaluation` | 手写识别的评测工具与评测资源 |
+| `NaturplayCalculator.Desktop` | 两个平台共用的计算器界面：纸面、键台、动效、预计算、菜单与公式编辑（`MainView*.cs`、`Controls`、`InstrumentStyles.xaml`）；`Platforms/Desktop` 是 macOS 的 AppKit 边界 |
 | `../math`（NaturplayMath） | 计算引擎：Naturplay／TeX 解析、精确代数与条件、矩阵与统计、认证有效数字、MathJson；见 [math/README.md](math/README.md) |
-| `NaturplayCalculator.Core/Model` | 复数和数值矩阵基础类型，用作数值结果的 double 视图；旧 `Element` 保留给兼容代码与矩阵单元，不再作为应用求值入口 |
+| `NaturplayCalculator.Core/Model` | 旧版会话导入使用的 double 结果模型；两个应用都不再用它求值或显示，见下方“已知遗留”说明 |
 | `NaturplayCalculator.Core/History` | 与 UI 无关的会话和历史记录，以及带版本的显式 JSON 编解码 |
 | `NaturplayCalculator.Core/Input` | 插入、删除、输入续算和协议启动表达式解析 |
 | `JsonParser` | 使用 Newtonsoft.Json 流式读写的 AOT 兼容适配层，保留树形查看器的数据接口和旧语法 |
-| `NaturplayCalculator/MainPage.Calculation.cs` | 后台计算、输入预览、过期结果抑制、结果和步骤渲染 |
-| `NaturplayCalculator/MainPage.Formulas.cs` | 将 TeX 交给公式控件，连接现有输入定位、主题和复制数据 |
-| `NaturplayCalculator/MainPage.History.cs`、`MainPage.Mode.cs` | 启动恢复、历史导航、草稿保存、计算模式和角度上下文 |
-| `NaturplayCalculator/MainPage.Platform.cs`、`Services` | Windows 文件保存、弹窗排队、导出和平台操作 |
+| `NaturplayCalculator` | Windows 宿主：WinUI 3 窗口、Acrylic 背景、单实例与 `ncalc:` 激活、MSIX / Native AOT 打包；`Platform` 是与 macOS 同名的 Windows 边界（窗口、系统色、键盘钩子、XAML 公式画布） |
 | `NaturplayCalculator.Tests` | 可脱离 Windows UI 运行的 xUnit 回归测试 |
 
 新增计算功能应从 `CalculationEngine` 或 `ContentEvaluator` 进入，数学语义加在 NaturplayMath 中并遵守其测试与覆盖率规则。`CalculationEngine` 用编辑器共用的 `ExpressionParser` 得到输入树、注释和语法错误，再由 NaturplayMath 以同一 Naturplay 语法求出精确值（含条件），数值模式另给出认证的有效数字；结果和步骤再解析为 `ExpressionNode` 供现有 TeX 排版使用。引擎错误映射为本地化消息并保留出错子式的源码位置。公式展示通过 TeX 字符串连接；渲染模块不接触计算树、计算模式或全局设置。
@@ -140,7 +139,7 @@ var result = new CalculationEngine().Evaluate("(a+b)c+bc", new CalculationOption
 - JSON 的反斜杠、控制字符和 Unicode 往返不丢失；XML 禁用 DTD 和外部实体，并限制树形节点及属性数量。
 - 修复 Delete / Backspace 边界、选区替换、计算结束后的输入续算，以及 `Ans` 被彩蛋命令截获的问题。
 - `ncalc://1/2` 保留完整表达式；推荐使用 `ncalc://calculate?expression=1%2B2`。应用已打开时也会处理新的协议激活。
-- 重复打开弹窗会排队，图片导出和平台异步失败会被处理并记录调试诊断。
+- 弹窗不会叠开；导出、打开和平台异步失败会在纸面提示并写入诊断日志。
 
 ## 数值与资源边界
 
@@ -155,6 +154,10 @@ var result = new CalculationEngine().Evaluate("(a+b)c+bc", new CalculationOption
 启动时依次尝试 v3 主文件、v3 备份、v2 主文件和 v2 备份；文件内容可以是版本 2、3 或 4。版本 2、3 中的双精度结果按最短往返十进制表示导入为精确值，符号结果按代码重新精确求值，条件文本解析为结构化条件；不引用 Ans。v2 文件保持原样，后续写入版本 4。
 
 旧 `LocalSettings` 的 `laststr`、`htyn`、`htyN` 会导入，旧键保留。旧记录没有保存结果或 Ans 上下文，因此显示提示，并且不会在启动或浏览时自动重新计算。按等号才会使用当前上下文计算。历史保留最近 100 条，并限制表达式总长度为 256 KiB 字符。
+
+## 已知遗留
+
+Windows 版原有的界面、运算流程与运算表示（`MainPage`、`NatureModel`、SVG 键面、全局 `Settings.Ans`、`CalculationPresentation`、`DisplayToolsState` 与 `Naturplay.Tex.WinUI`）已移除，两个应用只经由 `CalculatorWorkspace` 与 NaturplayMath 计算。`NaturplayCalculator.Core/Model` 中旧的 `Element`／`InputString`／`MathValue` double 模型仍保留：版本 2、3 会话的导入和部分回归测试经由它读取旧双精度结果，应用本身不再用它求值或显示，后续可连同这些测试迁移到精确值后删除。
 
 ## 签名与发布
 

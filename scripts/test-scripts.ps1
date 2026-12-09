@@ -38,6 +38,7 @@ function New-PackageFixture {
         [switch]$Managed,
         [switch]$Truncated,
         [switch]$MissingRuntime,
+        [switch]$WithoutHandwriting,
         [switch]$UnsafeEntry,
         [switch]$DuplicateEntry,
         [string]$MinimumVersion = '10.0.19041.0',
@@ -71,8 +72,17 @@ function New-PackageFixture {
         'AppxManifest.xml' = [Text.Encoding]::UTF8.GetBytes($manifest)
         'NaturplayCalculator.exe' = $exeBytes
         'resources.pri' = [byte[]]::new(0)
+        'Assets/Fonts/STIXTwoMath-Regular.otf' = [byte[]]::new(0)
+        'Assets/Fonts/STIXTwoText-Italic.otf' = [byte[]]::new(0)
+        'Assets/Fonts/STIXTwoText-Bold.otf' = [byte[]]::new(0)
+        'Assets/Fonts/OFL.txt' = [byte[]]::new(0)
+        'Handwriting/encoder.onnx' = [byte[]]::new(0)
+        'Handwriting/decoder.onnx' = [byte[]]::new(0)
+        'Handwriting/tokenizer.json' = [byte[]]::new(0)
+        'onnxruntime.dll' = [byte[]]::new(0)
     }
     if (-not $MissingRuntime) { $entries['Microsoft.UI.Xaml.dll'] = [byte[]]::new(0) }
+    if ($WithoutHandwriting) { $entries.Remove('Handwriting/encoder.onnx') }
     if ($UnsafeEntry) { $entries['../escape.txt'] = [byte[]]::new(0) }
     $zip = [IO.Compression.ZipFile]::Open($path, [IO.Compression.ZipArchiveMode]::Create)
     try {
@@ -123,6 +133,10 @@ try {
     $valid = New-PackageFixture valid
     Test-Case 'Valid Native AOT package structure is accepted' { & $validator -PackagePath $valid -Platform x64 }
     Test-Case 'Wrong architecture is rejected' { Assert-Failure { & $validator -PackagePath $valid -Platform x86 } '*architecture does not match*' }
+    Test-Case 'A package without the handwriting model is rejected on 64-bit Windows' {
+        $fixture = New-PackageFixture nomodel -WithoutHandwriting
+        Assert-Failure { & $validator -PackagePath $fixture -Platform x64 } '*missing Handwriting/encoder.onnx*'
+    }
     Test-Case 'Managed CLR executable is rejected' {
         $fixture = New-PackageFixture managed -Managed
         Assert-Failure { & $validator -PackagePath $fixture -Platform x64 } '*managed CLR header*'

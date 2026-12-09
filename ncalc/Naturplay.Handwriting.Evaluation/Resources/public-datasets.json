@@ -1,0 +1,19 @@
+{
+  "note": "Public handwriting used for evaluation only. The files are downloaded into artifacts/handwriting-eval and are not part of this repository: the set is published under Apache-2.0, but its card names CROHME as the main source of the handwriting, and CROHME has terms of its own.",
+  "endpoint": "https://huggingface.co",
+  "endpointVariable": "HF_ENDPOINT",
+  "files": [
+    {
+      "name": "handwrite-test.parquet",
+      "path": "datasets/linxy/LaTeX_OCR/resolve/main/human_handwrite/test-00000-of-00001.parquet",
+      "sha256": "56461d611a855d48d2e78b5716bdd26ebe150b12df2619701e4db450cf242497",
+      "rows": 70
+    },
+    {
+      "name": "handwrite-train.parquet",
+      "path": "datasets/linxy/LaTeX_OCR/resolve/main/human_handwrite/train-00000-of-00001.parquet",
+      "sha256": "7f60c687aa83469552784d2f1c404d848a5e18f126468962e24dca84c54c67e2",
+      "rows": 1200
+    }
+  ]
+}

@@ -55,16 +55,16 @@ namespace NaturplayCalculator.Model
                 case MathErrorCode.InsufficientPrecision: message = CalculationResources.GetString("calculation_limit"); break;
                 case MathErrorCode.Undefined: message = CalculationResources.GetString("non_finite"); break;
                 case MathErrorCode.UnboundVariable: message = string.Format(CultureInfo.CurrentCulture, CalculationResources.GetString("unbound_variable"), error.Argument); break;
-                case MathErrorCode.MatrixNotSquare: message = CalculationResources.GetString("error_34"); break;
-                case MathErrorCode.MatrixDimensionMismatch: message = CalculationResources.GetString("error_31"); break;
-                case MathErrorCode.MatrixProductMismatch: message = CalculationResources.GetString("error_32"); break;
-                case MathErrorCode.SingularMatrix: message = CalculationResources.GetString("error_33"); break;
-                case MathErrorCode.DivisionByMatrix: message = CalculationResources.GetString("error_26"); break;
-                case MathErrorCode.MatrixDivision: message = CalculationResources.GetString("error_25"); break;
-                case MathErrorCode.InvalidMatrixExponent: message = CalculationResources.GetString("error_29"); break;
-                case MathErrorCode.MatrixNotSupported: message = CalculationResources.GetString("error_16"); break;
-                case MathErrorCode.InvalidStatisticsData: message = CalculationResources.GetString("error_22"); break;
-                case MathErrorCode.RealRequired: message = CalculationResources.GetString("error_17"); break;
+                case MathErrorCode.MatrixNotSquare: message = CalculationResources.GetString("matrix_not_square"); break;
+                case MathErrorCode.MatrixDimensionMismatch: message = CalculationResources.GetString("matrix_dimension_mismatch"); break;
+                case MathErrorCode.MatrixProductMismatch: message = CalculationResources.GetString("matrix_product_mismatch"); break;
+                case MathErrorCode.SingularMatrix: message = CalculationResources.GetString("singular_matrix"); break;
+                case MathErrorCode.DivisionByMatrix: message = CalculationResources.GetString("division_by_matrix"); break;
+                case MathErrorCode.MatrixDivision: message = CalculationResources.GetString("matrix_division"); break;
+                case MathErrorCode.InvalidMatrixExponent: message = CalculationResources.GetString("invalid_matrix_exponent"); break;
+                case MathErrorCode.MatrixNotSupported: message = CalculationResources.GetString("matrix_not_supported"); break;
+                case MathErrorCode.InvalidStatisticsData: message = CalculationResources.GetString("invalid_statistics_data"); break;
+                case MathErrorCode.RealRequired: message = CalculationResources.GetString("real_required"); break;
                 default: message = CalculationResources.GetString("invalid_expression"); break;
             }
             return new MathException(message, error).AtSource(error.SourceStart, error.SourceLength);

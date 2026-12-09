@@ -47,7 +47,7 @@ public sealed partial class MainView
             item.Click += (_, _) => AfterMenuClosed(menu, () =>
             {
                 theme = value;
-                dark = value == ElementTheme.Dark || value == ElementTheme.Default && MacWindowIntegration.IsSystemDark;
+                dark = value == ElementTheme.Dark || value == ElementTheme.Default && NativeWindow.IsSystemDark;
                 RebuildSurfacePreservingInput(); SavePreferences();
             });
             appearance.Items.Add(item);
@@ -56,17 +56,17 @@ public sealed partial class MainView
         var material = new ToggleMenuFlyoutItem { Text = "系统毛玻璃", IsChecked = acrylic };
         material.Click += (_, _) => AfterMenuClosed(menu, () => { acrylic = material.IsChecked; RebuildSurfacePreservingInput(); SavePreferences(); });
         menu.Items.Add(material);
-        var tape = new ToggleMenuFlyoutItem { Text = "纸面显示最近计算", IsChecked = showTape };
-        tape.Click += (_, _) => AfterMenuClosed(menu, () => { showTape = tape.IsChecked; RenderFormulas(); SavePreferences(); });
-        menu.Items.Add(tape);
-        var floating = new ToggleMenuFlyoutItem { Text = "置顶 · 所有桌面", IsChecked = alwaysOnTop };
+        var ahead = new ToggleMenuFlyoutItem { Text = "预计算", IsChecked = showPreview };
+        ahead.Click += (_, _) => AfterMenuClosed(menu, () => { showPreview = ahead.IsChecked; RenderFormulas(); SavePreferences(); });
+        menu.Items.Add(ahead);
+        var floating = new ToggleMenuFlyoutItem { Text = OnWindows("置顶 · 所有桌面", "画中画"), IsChecked = alwaysOnTop };
         floating.Click += (_, _) => AfterMenuClosed(menu, ToggleAlwaysOnTop);
         menu.Opening += (_, _) => floating.IsChecked = alwaysOnTop;
         menu.Items.Add(floating);
         menu.Items.Add(new MenuFlyoutSeparator());
-        MenuItem(menu, "文本编辑…  ⌘L", () => _ = ShowSourceEditorAsync());
-        MenuItem(menu, "复制结果  ⌘⇧C", CopyResult);
-        MenuItem(menu, "显示 / 隐藏过程", () => { showSteps = !showSteps; Refresh(); });
+        MenuItem(menu, Keys("文本编辑…  ⌘L"), () => _ = ShowSourceEditorAsync());
+        MenuItem(menu, Keys("复制结果  ⌘⇧C"), CopyResult);
+        MenuItem(menu, "显示 / 隐藏过程", () => { showSteps = !showSteps; Refresh(); SavePreferences(); });
         MenuItem(menu, "导出公式为 SVG…", () => _ = ExportAsync(false));
         MenuItem(menu, "导出会话…", () => _ = ExportAsync(true));
         MenuItem(menu, "打开会话 / JSON / XML…", () => _ = ImportAsync());
@@ -79,14 +79,14 @@ public sealed partial class MainView
     private void ToggleAlwaysOnTop()
     {
         bool next = !alwaysOnTop;
-        if (!MacWindowIntegration.SetAlwaysOnTop(next))
+        if (!NativeWindow.SetAlwaysOnTop(next))
         { notification = "暂时无法更改窗口置顶状态"; UpdateStatus(); return; }
         alwaysOnTop = next; UpdateModeButtons(); SavePreferences();
         // Changing AppKit's activation policy can deactivate the text bridge.
         // The title-bar action must leave the current formula ready for typing.
         DispatcherQueue.TryEnqueue(() =>
         {
-            MacWindowIntegration.Activate();
+            NativeWindow.Activate();
             (formulaEdit == null ? input : formulaInput).Focus(FocusState.Programmatic);
         });
     }
@@ -131,7 +131,7 @@ public sealed partial class MainView
         }
         var constants = new MenuFlyoutSubItem { Text = "常数与变量" };
         foreach (var (name, operation) in new[] { ("圆周率 π", "π"), ("自然常数 e", "e"), ("虚数单位 i", "i"),
-            ("上一次答案 Ans", "Ans"), ("变量 x", "x"), ("变量 y", "y"), ("变量 z", "z"), ("负号", "(-)") })
+            ("上一次答案 Ans", "Ans"), ("变量 x", "x"), ("变量 y", "y"), ("变量 z", "z") })
         {
             var item = new MenuFlyoutItem { Text = name };
             item.Click += (_, _) => AfterMenuClosed(menu, () => Key(operation)); constants.Items.Add(item);
@@ -170,12 +170,13 @@ public sealed partial class MainView
                 "2nd 只作用于下一次按键；(-) 输入负数前缀。DEL 删除字符、完整函数名或空模板。含 Ans 的算式连续按 =，会用最新结果继续计算。错误旁的“定位”可回到出错位置。⌘Z 撤销，⇧⌘Z 重做。",
                 "1/3 + 1/6  →  1/2\nsqrt(8)  →  2√2\n(a+b)^2  →  a²+2ab+b²",
                 "矩阵用逗号分列、双逗号分行，例如 (1,2,,3,4)。使用矩阵菜单进行行列式、转置、逆和统计运算。",
-                "↵ 计算    esc 清空 / 取消计算\n⌘L 文本编辑    ⌘A 全选算式    ⌘⇧C 复制结果    ⌘S 导出公式",
+                "↵ 计算    esc 清空 / 取消计算\n⌘L 文本编辑    ⌘A 全选算式    ⌘C 把选中的算式复制为 TeX    ⌘V 粘贴\n⌘⇧C 复制结果    ⌘S 导出公式",
                 "历史条目保留计算模式、角度单位与原始结果。点击条目恢复时不会重新计算，也不会修改 Ans。",
-                "图钉将同一个窗口置顶到所有桌面和全屏空间。浮窗模式暂时隐藏 Dock 入口并禁用最小化；再次点击图钉即可恢复。"
+                OnWindows("图钉将同一个窗口置顶到所有桌面和全屏空间。浮窗模式暂时隐藏 Dock 入口并禁用最小化；再次点击图钉即可恢复。",
+                    "图钉把窗口切换为画中画小窗，始终显示在其他窗口之上；再次点击图钉恢复原窗口。")
             })
             {
-                var text = Text(line, 14); text.TextWrapping = TextWrapping.Wrap; stack.Children.Add(text);
+                var text = Text(Keys(line), 14); text.TextWrapping = TextWrapping.Wrap; stack.Children.Add(text);
             }
             await new ContentDialog { XamlRoot = XamlRoot, Title = "自然书写，自然计算", Content = stack, CloseButtonText = "开始计算", RequestedTheme = RequestedTheme }.ShowAsync();
         }
@@ -198,18 +199,19 @@ public sealed partial class MainView
                     : new ExpressionTexFormatter().Format(value.Expression, true, true).Latex;
                 var formula = NewFormula(latex, 40);
                 // Resolve the export ink in Aqua so an SVG remains readable on a light page.
-                var ink = MacWindowIntegration.ResolveSystemColor("textColor", ElementTheme.Light);
+                var ink = NativeWindow.ResolveSystemColor("textColor", ElementTheme.Light);
                 text = TexSvgWriter.Write(formula.Layout!, $"#{ink.R:X2}{ink.G:X2}{ink.B:X2}", "STIX Two Math, STIX Two Text, serif");
             }
             var picker = new FileSavePicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary, SuggestedFileName = session ? "Naturplay 会话" : "Naturplay 公式" };
             picker.FileTypeChoices.Add(session ? "Naturplay 会话" : "SVG 矢量公式", new[] { session ? ".json" : ".svg" });
+            NativeWindow.PreparePicker(picker);
             var file = await picker.PickSaveFileAsync();
             if (file == null) return;
             await FileIO.WriteTextAsync(file, text);
             notification = "已保存 " + file.Name; UpdateStatus();
         }
         catch (Exception ex) { notification = "导出失败：" + ex.Message; UpdateStatus(); }
-        finally { dialogOpen = false; MacWindowIntegration.Activate(); input.Focus(FocusState.Programmatic); }
+        finally { dialogOpen = false; NativeWindow.Activate(); input.Focus(FocusState.Programmatic); }
     }
 
     private async Task ImportAsync()
@@ -219,6 +221,7 @@ public sealed partial class MainView
         {
             var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
             picker.FileTypeFilter.Add(".json"); picker.FileTypeFilter.Add(".xml"); picker.FileTypeFilter.Add(".txt");
+            NativeWindow.PreparePicker(picker);
             nativePickerOpen = true; UpdateEditorTools();
             Windows.Storage.StorageFile? file;
             try { file = await picker.PickSingleFileAsync(); }
@@ -249,11 +252,11 @@ public sealed partial class MainView
             else
             {
                 if (text.Length > JSON.MaxInputLength) throw new IOException("文档超过 256 KiB 限制。");
-                workspace.Edit(text, Presentation.WorkspaceEditContext.NewCalculation); SyncInput(); await CalculateAsync();
+                workspace.Edit(SourceCanonicalizer.Normalize(text), Presentation.WorkspaceEditContext.NewCalculation); SyncInput(); await CalculateAsync();
             }
         }
         catch (Exception ex) { notification = "打开失败：" + ex.Message; UpdateStatus(); }
-        finally { MacWindowIntegration.Activate(); input.Focus(FocusState.Programmatic); }
+        finally { NativeWindow.Activate(); input.Focus(FocusState.Programmatic); }
     }
 
     private void RenderDocument(ContentResult content)
@@ -279,15 +282,25 @@ public sealed partial class MainView
         return node;
     }
 
+    private string? pendingExpression;
+    /// <summary>Calculates an expression handed to the application, such as a link activation.</summary>
+    public void OpenExpression(string expression)
+    {
+        if (string.IsNullOrWhiteSpace(expression)) return;
+        if (!loaded) { pendingExpression = expression; return; }
+        if (dialogOpen || nativePickerOpen) return;
+        workspace.Edit(SourceCanonicalizer.Normalize(expression), Presentation.WorkspaceEditContext.NewCalculation); SyncInput(); _ = CalculateAsync();
+    }
+
     private string? previousWindowDiagnostics;
     private void WriteWindowDiagnostics()
     {
         if (!loaded) return;
-        string value = MacWindowIntegration.DescribeWindowBehavior() + $"; ScientificKeyboard={MacScientificKeyboard.IsInstalled}";
+        string value = NativeWindow.DescribeWindowBehavior() + $"; ScientificKeyboard={NativeKeyboard.IsInstalled}";
         if (value == previousWindowDiagnostics) return;
         try
         {
-            string logs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Logs", "Naturplay Calculator");
+            string logs = NativeWindow.LogDirectory;
             Directory.CreateDirectory(logs);
             File.WriteAllText(Path.Combine(logs, "window-mode.log"), value);
             previousWindowDiagnostics = value;
@@ -307,7 +320,9 @@ public sealed partial class MainView
                 if (Enum.TryParse<ElementTheme>(lines[0], out var savedTheme) && Enum.IsDefined(savedTheme)) theme = savedTheme;
                 acrylic = lines[1] != "opaque";
                 alwaysOnTop = lines.Length > 3 && lines[3] == "floating";
-                showTape = lines.Length <= 4 || lines[4] != "notape";
+                // Both are on unless switched off; an older file has neither line.
+                showPreview = lines.Length <= 4 || lines[4] != "nopreview";
+                showSteps = lines.Length <= 5 || lines[5] != "nosteps";
             }
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
@@ -318,7 +333,7 @@ public sealed partial class MainView
         {
             Directory.CreateDirectory(dataDirectory);
             string path = Path.Combine(dataDirectory, "appearance.txt");
-            File.WriteAllLines(path + ".tmp", new[] { theme.ToString(), acrylic ? "glass" : "opaque", "hidden", alwaysOnTop ? "floating" : "normal", showTape ? "tape" : "notape" });
+            File.WriteAllLines(path + ".tmp", new[] { theme.ToString(), acrylic ? "glass" : "opaque", "hidden", alwaysOnTop ? "floating" : "normal", showPreview ? "preview" : "nopreview", showSteps ? "steps" : "nosteps" });
             File.Move(path + ".tmp", path, true);
             WriteWindowDiagnostics();
         }

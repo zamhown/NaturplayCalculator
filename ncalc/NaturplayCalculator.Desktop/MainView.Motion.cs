@@ -21,7 +21,7 @@ public sealed partial class MainView
     private readonly Dictionary<Button, ScientificKeyPair> keyPairs = new();
     private readonly Dictionary<Button, Storyboard> turning = new();
 
-    private static bool Calm => MacMotionPreferences.ReduceMotion;
+    private static bool Calm => MotionPreferences.ReduceMotion;
     private static bool IsGhost(Button key) => key.Background is SolidColorBrush { Color.A: 0 };
 
     private void AddGlider()
@@ -54,11 +54,14 @@ public sealed partial class MainView
         // Only a visible cap travels; a hidden one appears in place.
         double time = Calm || glider.Opacity < .05 ? 0 : 160;
         glider.CornerRadius = key.CornerRadius;
+        double width = Math.Max(0, key.Width - 2 * KeyCapInset), height = Math.Max(0, key.Height - 2 * KeyCapInset);
+        // An element that was never sized has no width or height to animate from.
+        if (double.IsNaN(glider.Width) || double.IsNaN(glider.Height)) { glider.Width = width; glider.Height = height; }
         var board = new Storyboard();
         Animate(board, glider.RenderTransform, "X", Canvas.GetLeft(key) + KeyCapInset, time);
         Animate(board, glider.RenderTransform, "Y", Canvas.GetTop(key) + KeyCapInset, time);
-        Animate(board, glider, "Width", Math.Max(0, key.Width - 2 * KeyCapInset), time, dependent: true);
-        Animate(board, glider, "Height", Math.Max(0, key.Height - 2 * KeyCapInset), time, dependent: true);
+        Animate(board, glider, "Width", width, time, dependent: true);
+        Animate(board, glider, "Height", height, time, dependent: true);
         Animate(board, glider, "Opacity", 1, Calm ? 0 : 90);
         board.Begin();
     }
@@ -86,7 +89,7 @@ public sealed partial class MainView
 
     // A key typed on the hardware keyboard briefly presses its twin on screen,
     // so the instrument answers the keyboard and quietly teaches its layout.
-    private void EchoKey(MacScientificKeyboard.Key typed)
+    private void EchoKey(NativeKeyboard.Key typed)
     {
         if (typed.Command || typed.Option) return;
         string? label = typed.Code switch
@@ -239,6 +242,7 @@ public sealed partial class MainView
         }
         Animate(arrive, page, "Opacity", 1, 220, from: .2);
         Animate(arrive, navigationHost, "Opacity", 1, 260, from: 0);
+        Animate(arrive, cardLayer, "Opacity", 1, 260, from: 0);
         arrive.Begin();
     }
 

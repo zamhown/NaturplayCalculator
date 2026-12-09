@@ -22,7 +22,7 @@ public sealed class CasioKeypadGrammarTests
         Assert.Equal("6÷", division.Text);
         Assert.False(division.FocusSlot);
         var fraction = Operator("6", "fraction");
-        Assert.Equal("6/()", fraction.Text);
+        Assert.Equal("((6)/())", fraction.Text);
         Assert.True(fraction.FocusSlot);
         Assert.Equal("6/2", InputEditor.Insert("6/", 2, 0, "2").Text);
     }
@@ -54,18 +54,17 @@ public sealed class CasioKeypadGrammarTests
     }
 
     [Fact]
-    public void ANewNegativeOperandUsesTheCursorInsteadOfFlippingThePreviousNumber()
+    public void MinusAfterAnOperatorNegatesTheNextOperandInsteadOfFlippingThePreviousNumber()
     {
-        var beforeRight = Operator("10+3", "(-)", 3);
-        Assert.Equal("10+-3", beforeRight.Text);
-        Assert.Equal(4, beforeRight.SelectionStart);
-
-        var afterLeft = Operator("2", "(-)");
-        Assert.True(afterLeft.FocusSlot);
-        var filled = InputEditor.InsertKey(afterLeft.Text, afterLeft.SelectionStart, 0, "3");
-        Assert.Equal("2 (-3)", filled.Text);
-        Assert.Equal(-6, new CalculationEngine().Evaluate(filled.Text).Value.Cmx.Re);
-        Assert.False(OperatorEditor.ContinuesAnswer("(-)"));
+        var sign = Operator("10+", "−");
+        Assert.Equal("10+-", sign.Text);
+        Assert.Equal(4, sign.SelectionStart);
+        var filled = InputEditor.InsertKey(sign.Text, sign.SelectionStart, 0, "3");
+        Assert.Equal("10+-3", filled.Text);
+        Assert.Equal(7, new CalculationEngine().Evaluate(filled.Text).Value.Cmx.Re);
+        // After a value the same key subtracts.
+        Assert.Equal("2-", Operator("2", "−").Text);
+        Assert.True(OperatorEditor.ContinuesAnswer("−"));
     }
 
     [Fact]
@@ -75,16 +74,11 @@ public sealed class CasioKeypadGrammarTests
         var filled = InputEditor.InsertKey(root.Text, root.SelectionStart, 0, "9");
         Assert.Equal("6/2*sqrt(9)", filled.Text);
         Assert.Equal(9, new CalculationEngine().Evaluate(filled.Text).Value.Cmx.Re);
-
-        var negative = Operator("6/2", "(-)", outsideFraction: true);
-        filled = InputEditor.InsertKey(negative.Text, negative.SelectionStart, 0, "3");
-        Assert.Equal("6/2*(-3)", filled.Text);
-        Assert.Equal(-9, new CalculationEngine().Evaluate(filled.Text).Value.Cmx.Re);
     }
 
     [Theory]
-    [InlineData("x²", "6÷(2/3)^2", 13.5)]
-    [InlineData("1/x", "6÷(2/3)^(-1)", 4)]
+    [InlineData("x²", "6÷((2/3))^2", 13.5)]
+    [InlineData("1/x", "6÷((2/3))^(-1)", 4)]
     public void PostfixAfterAFractionOnTheRightOfDivisionOnlyUsesThatFraction(string key, string expected, double answer)
     {
         var edit = Operator("6÷(2/3)", key, outsideFraction: true);
@@ -93,8 +87,8 @@ public sealed class CasioKeypadGrammarTests
     }
 
     [Theory]
-    [InlineData("xʸ", "6÷(2/3)^(2)", 13.5)]
-    [InlineData("fraction", "6÷((2/3)/(2))", 18)]
+    [InlineData("xʸ", "6÷((2/3))^(2)", 13.5)]
+    [InlineData("fraction", "6÷(((2/3))/(2))", 18)]
     public void TemplateAfterAFractionOnTheRightOfDivisionKeepsTheAdjacentOperand(string key, string expected, double answer)
     {
         var edit = Operator("6÷(2/3)", key, outsideFraction: true);

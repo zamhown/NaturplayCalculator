@@ -77,6 +77,13 @@ namespace NaturplayCalculator.Input
                             && byPosition.TryGetValue((parent.ContentSpan.Start, parent.ContentSpan.Length,
                                 end ? child.Span.End : child.Span.Start), out var outer))
                             navigationAliases[inner] = outer;
+                    // Such a group is the pair of a fraction. A place inside it that is neither in
+                    // a slot nor in a written parenthesis lies between a value and its percent
+                    // sign: there is nothing to write there, so it resolves to the place after the sign.
+                    if (byPosition.TryGetValue((parent.ContentSpan.Start, parent.ContentSpan.Length, child.Span.End), out var after))
+                        foreach (var slot in Slots.Where(s => s.Geometry.Row.Equals(child.ContentSpan)
+                            && s.Geometry.Offset > child.ContentSpan.Start && s.Geometry.Offset < child.ContentSpan.End))
+                            navigationAliases[slot] = after;
                 }
 
             // An empty operand has one insertion position, even when its
@@ -216,6 +223,9 @@ namespace NaturplayCalculator.Input
                 })
                 .OrderBy(region => region.TexLength).FirstOrDefault();
 
+            // Leaving the base of a power whose exponent is still empty goes on to the exponent,
+            // as a template is filled from left to right.
+            if (after && EmptyExponentAfter(scope) is { } exponent) return exponent;
             int endOffset = scope.TexStart + scope.TexLength;
             FormulaEditSession.GetContentRange(source, parent, out int parentStart, out int parentEnd);
             int boundary = Math.Max(parentStart, Math.Min(parentEnd, CompleteChildBoundary(scope, after)));
@@ -227,6 +237,24 @@ namespace NaturplayCalculator.Input
                 : candidates.Where(slot => slot.Geometry.Offset <= scope.TexStart && slot.TextIndex <= boundary)
                     .OrderByDescending(slot => slot.Geometry.Offset).ThenByDescending(slot => slot.Geometry.Row.Length).FirstOrDefault();
             return NavigationSlot(target);
+        }
+
+        private FormulaCaretSlot EmptyExponentAfter(TexEditRegion scope)
+        {
+            try
+            {
+                var owner = FindOwner(new ExpressionParser().ParsePreview(source).Root, scope);
+                if (owner == null || owner.Kind != ExpressionKind.Binary || owner.Text != "^") return null;
+                var baseNode = owner.Children[0]; var exponent = owner.Children[1];
+                if (baseNode.SourceStart != scope.InputStart || baseNode.SourceLength != scope.InputLength) return null;
+                bool empty = exponent.Kind == ExpressionKind.Placeholder
+                    || exponent.Kind == ExpressionKind.DraftGroup && exponent.Children[0].Kind == ExpressionKind.Placeholder;
+                if (!empty) return null;
+                int index = exponent.SourceStart + (exponent.SourceStart < textLength && source[exponent.SourceStart] == '(' ? 1 : 0);
+                var slot = NavigationSlot(FromText(index));
+                return slot?.Region == null || slot.Region == scope ? null : slot;
+            }
+            catch (MathException) { return null; }
         }
 
         private int CompleteChildBoundary(TexEditRegion scope, bool after)
@@ -266,6 +294,34 @@ namespace NaturplayCalculator.Input
             int index = Array.IndexOf(navigationSlots, current);
             if (index < 0) index = Array.IndexOf(navigationSlots, FromGeometry(current.Geometry));
             return navigationSlots[Math.Max(0, Math.Min(navigationSlots.Length - 1, index + delta))];
+        }
+        /// <summary>Parentheses and slot delimiters come in pairs. Backspace or Delete beside a
+        /// structure therefore steps into it instead of removing one delimiter: the stop at the
+        /// end of what stands before the cursor, or at the start of what follows it. Null when
+        /// the neighbour is an ordinary character, or an empty structure that goes as a whole.</summary>
+        public FormulaCaretSlot EnterForDeletion(FormulaCaretSlot current, bool backward)
+        {
+            if (current == null) return null;
+            int index = Math.Max(0, Math.Min(textLength, current.TextIndex));
+            if (backward)
+            {
+                while (index > 0 && char.IsWhiteSpace(source[index - 1])) index--;
+                if (index == 0 || source[index - 1] != ')') return null;
+            }
+            else
+            {
+                while (index < textLength && char.IsWhiteSpace(source[index])) index++;
+                if (index >= textLength || source[index] != '(') return null;
+            }
+            // At a percentage the key removes the sign instead.
+            if (ScientificDeletion.RemovesPercentSign(source, current.TextIndex, backward)) return null;
+            var next = Move(current, backward ? -1 : 1);
+            if (next == current || next.Region == null || next.Region == current.Region) return null;
+            // Only a step into what stands beside the cursor: leaving the current row is not entering.
+            if (current.Region != null && (next.Region.TexStart < current.Region.TexStart
+                || next.Region.TexStart + next.Region.TexLength > current.Region.TexStart + current.Region.TexLength)) return null;
+            FormulaEditSession.GetContentRange(source, next.Region, out int start, out int end);
+            return start == end ? null : next;
         }
         public FormulaCaretSlot RowBoundary(FormulaCaretSlot current, bool end) =>
             NavigationSlot((end ? Slots.Reverse() : Slots).First(s => s.Geometry.Row.Equals(current.Geometry.Row)));

@@ -28,7 +28,7 @@ try {
             $null = [Management.Automation.Language.Parser]::ParseFile((Join-Path $RepositoryRoot $path), [ref]$tokens, [ref]$parseErrors)
             if ($parseErrors.Count) { throw "PowerShell syntax error in ${path}: $($parseErrors.Message -join '; ')" }
         }
-        if ($path.EndsWith('.json')) { $null = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json }
+        if ($path.EndsWith('.json')) { $null = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable }
         if ($path -like 'ncalc/*.csproj' -or $path -like 'math/*.csproj') {
             [xml]$project = Get-Content -LiteralPath $path -Raw
             foreach ($reference in $project.SelectNodes('//ProjectReference')) {

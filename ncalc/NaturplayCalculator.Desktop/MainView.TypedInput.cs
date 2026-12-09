@@ -7,9 +7,9 @@ namespace NaturplayCalculator.Desktop;
 
 public sealed partial class MainView
 {
-    private void InstallNativeScientificKeyboard() => MacScientificKeyboard.Install(MacWindowIntegration.CalculatorWindowHandle, TryHandleNativeScientificKey);
+    private void InstallNativeScientificKeyboard() => NativeKeyboard.Install(NativeWindow.CalculatorWindowHandle, TryHandleNativeScientificKey);
 
-    private bool TryHandleNativeScientificKey(MacScientificKeyboard.Key key)
+    private bool TryHandleNativeScientificKey(NativeKeyboard.Key key)
     {
         if (!loaded || dialogOpen || composing || nativePickerOpen || !IsEnabled || !HasScientificKeyboardFocus()) return false;
         if (key.Command)
@@ -22,6 +22,10 @@ public sealed partial class MainView
                 case "a" when !key.Shift: SelectAllFormula(); return true;
                 case "l" when !key.Shift: _ = ShowSourceEditorAsync(); return true;
                 case "c" when key.Shift: CopyResult(); return true;
+                // The native field would copy and paste the stored text; the formula is TeX.
+                case "c": CopyFormulaSelection(); return true;
+                case "x" when !key.Shift: CutFormulaSelection(); return true;
+                case "v" when !key.Shift: _ = PasteFormulaAsync(); return true;
                 default: return false;
             }
         }
@@ -80,7 +84,7 @@ public sealed partial class MainView
         // Clipboard insertion and IME composition stay with the native editor.
         // This path handles a physical key event, never a TextChanged rewrite.
         if (command || option) return false;
-        string character = OperatingSystem.IsMacOS() ? MacWindowIntegration.CurrentKeyText
+        string character = OperatingSystem.IsMacOS() ? NativeWindow.CurrentKeyText
             : !shift && e.Key == VirtualKey.Divide ? "/"
             : !shift && e.Key == VirtualKey.Subtract ? "-" : "";
         // CurrentEvent can be empty when Uno forwards a queued key. Only use
@@ -93,7 +97,7 @@ public sealed partial class MainView
 
     private bool TryApplyScientificCharacter(string character)
     {
-        if (character is not "/" and not "-") return false;
+        if (character is not "/" and not "-" and not "^" and not "(" and not ")") return false;
 
         var field = formulaEdit == null ? input : formulaInput;
         string source = field.Text;
@@ -104,24 +108,11 @@ public sealed partial class MainView
         // while the numeric keypad uses Divide. Key 191 also names a different
         // key on ISO layouts; AppKit's actual character disambiguates them and
         // lets Shift-'?' remain text instead of becoming division.
-        string operation = character == "/" ? "÷"
-            : IsUnaryTypedMinus(source, caret, field.SelectionLength) ? "(-)" : "-";
-        Key(operation);
+        // Minus after an operator signs the operand that follows; the editor decides.
+        // Parentheses and the power sign are structures, written in pairs and with their slot:
+        // typed on the keyboard they are the same keys as on the keypad.
+        Key(character switch { "/" => "÷", "^" => "xʸ", _ => character });
         return true;
-    }
-
-    private bool IsUnaryTypedMinus(string source, int caret, int selectionLength)
-    {
-        // The sole physical minus serves both common typing conventions:
-        // a result followed by '-' subtracts; 2*-3 starts a negative operand.
-        if (formulaEdit == null && workspace.Session.DraftIsSolved && selectionLength == 0) return false;
-        while (caret > 0 && char.IsWhiteSpace(source[caret - 1])) caret--;
-        if (caret == 0 || "(,+-*/÷×−^".Contains(source[caret - 1])) return true;
-        string prefix = source.Substring(0, caret);
-        foreach (string operation in new[] { "mod", "nCr", "nPr", "yroot" })
-            if (prefix.EndsWith(operation, StringComparison.Ordinal)
-                && (prefix.Length == operation.Length || !char.IsLetter(prefix[prefix.Length - operation.Length - 1]))) return true;
-        return false;
     }
 
     private static bool IsLiteralTypingContext(string source, int caret)

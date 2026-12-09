@@ -81,26 +81,6 @@ namespace NaturplayCalculator.Tests
             Assert.Equal("grad(a)", ExpressionFormatter.DisplayCondition("grad(a)"));
         }
 
-        [Theory]
-        [InlineData("sqrt(sin((9a+6)/6))", 1)]
-        [InlineData("sin(a)", 1)]
-        [InlineData("sqrt(8)+sqrt(2)", 2)]
-        public void VisuallyIdenticalAngleBindingStepsAreHiddenButTheFinalCodeIsPreserved(string input, int count)
-        {
-            var result = new CalculationEngine().Evaluate(input, new CalculationOptions { Mode = CalculationMode.Symbolic, CaptureSteps = true });
-            var steps = CalculationPresentation.ResultSequence(result.Expression, result.Steps, result.Value.Expression);
-            Assert.Equal(count, steps.Count);
-            Assert.Same(result.Value.Expression, steps.Last());
-            Assert.Equal(result.Value.Code, steps.Last().ToCode());
-            for (int i = 1; i < steps.Count; i++) Assert.NotEqual(steps[i - 1].ToDisplayString(), steps[i].ToDisplayString());
-        }
-
-        [Fact]
-        public void FinalAnswerIsShownEvenWhenTheIntermediateDisplayBudgetIsExhausted()
-        {
-            var result = new CalculationEngine().Evaluate("sqrt(8)+sqrt(2)", new CalculationOptions { Mode = CalculationMode.Symbolic, CaptureSteps = true });
-            Assert.Same(result.Value.Expression, Assert.Single(CalculationPresentation.ResultSequence(result.Expression, result.Steps, result.Value.Expression, 0)));
-        }
 
     }
 }

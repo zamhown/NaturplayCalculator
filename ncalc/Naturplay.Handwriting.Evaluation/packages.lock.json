@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "Parquet.Net": {
+        "type": "Direct",
+        "requested": "[5.0.2, )",
+        "resolved": "5.0.2",
+        "contentHash": "ChbuTwOYrdy8CrTDcY0Eikm6i1NYG81AZbEQP1zKkLn9wLka5bU58ERQkEOQdVrnNuxVnQslKl0EidWBwKrG2Q==",
+        "dependencies": {
+          "IronCompress": "1.6.3",
+          "Microsoft.IO.RecyclableMemoryStream": "3.0.1"
+        }
+      },
+      "Snappier": {
+        "type": "Direct",
+        "requested": "[1.3.3, )",
+        "resolved": "1.3.3",
+        "contentHash": "SRuKWfwjGf575ZYWAlamjUQ1sZXTZ8YQlMNHP5QTsdjdbHox4fAl6GBclBI892oziSUNvfN1BnJdTKfwsV6kmw=="
+      },
+      "IronCompress": {
+        "type": "Transitive",
+        "resolved": "1.6.3",
+        "contentHash": "ygrMPrh20nVW8irdGZpMj9rXnz8WPDNN4fpq9JF1pGNL53Jg484OQOwaD4HaF6mxxIjhzKigRUFopjY/GdDfgg==",
+        "dependencies": {
+          "Snappier": "1.1.6",
+          "ZstdSharp.Port": "0.8.1"
+        }
+      },
+      "Microsoft.IO.RecyclableMemoryStream": {
+        "type": "Transitive",
+        "resolved": "3.0.1",
+        "contentHash": "s/s20YTVY9r9TPfTrN5g8zPF1YhwxyqO6PxUkrYTGI2B+OGPe9AdajWZrLhFqXIvqIW23fnUE4+ztrUWNU1+9g=="
+      },
+      "Microsoft.ML.OnnxRuntime": {
+        "type": "Transitive",
+        "resolved": "1.32.0",
+        "contentHash": "3O3isLjl6ChjMvzZMt3in+uUymFxQK5+vd1UuSShmbUjHezHXgcze6KF5NquC/uPuL/++0CpI7qUBRrf+g1ezg==",
+        "dependencies": {
+          "Microsoft.ML.OnnxRuntime.Managed": "1.32.0"
+        }
+      },
+      "Microsoft.ML.OnnxRuntime.Managed": {
+        "type": "Transitive",
+        "resolved": "1.32.0",
+        "contentHash": "ApCfJdeUnrO4v+9KWtxnm/Uk3UlzdbNqGb64uBXh85RToxYbW1COJM/avDj3INNTwfEE6LUIWaJIxov0YWNa1g==",
+        "dependencies": {
+          "System.Numerics.Tensors": "9.0.0"
+        }
+      },
+      "Newtonsoft.Json": {
+        "type": "Transitive",
+        "resolved": "13.0.4",
+        "contentHash": "pdgNNMai3zv51W5aq268sujXUyx7SNdE2bj1wZcWjAQrKMFZV260lbqYop1d2GM67JI1huLRwxo9ZqnfF/lC6A=="
+      },
+      "System.Numerics.Tensors": {
+        "type": "Transitive",
+        "resolved": "9.0.0",
+        "contentHash": "hyJB4UlpAi19Xr9AXzu2NuagKC4lPfHObNMEAA0HmqFz2rX7wKgzeYzO/jM/eBHDhnUGFFEjk5cOoJaxqg5J4A=="
+      },
+      "ZstdSharp.Port": {
+        "type": "Transitive",
+        "resolved": "0.8.1",
+        "contentHash": "19tNz33kn2EkyViFXuxfVn338UJaRmkwBphVqP2dVJIYQUQgFrgG5h061mxkRRg1Ax6r+6WOj1FxaFZ5qaWqqg=="
+      },
+      "jsonparser": {
+        "type": "Project",
+        "dependencies": {
+          "Newtonsoft.Json": "[13.0.4, )"
+        }
+      },
+      "naturplay.handwriting": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.ML.OnnxRuntime": "[1.32.0, )"
+        }
+      },
+      "naturplay.tex": {
+        "type": "Project"
+      },
+      "naturplaycalculator.core": {
+        "type": "Project",
+        "dependencies": {
+          "JsonParser": "[1.0.0, )",
+          "NaturplayMath": "[1.0.0, )"
+        }
+      },
+      "naturplaycalculator.presentation": {
+        "type": "Project",
+        "dependencies": {
+          "Naturplay.Handwriting": "[1.0.0, )",
+          "Naturplay.Tex": "[1.0.0, )",
+          "NaturplayCalculator.Core": "[1.0.0, )"
+        }
+      },
+      "naturplaymath": {
+        "type": "Project",
+        "dependencies": {
+          "NaturplayMath.Core": "[1.0.0, )",
+          "NaturplayMath.Numerics": "[1.0.0, )",
+          "NaturplayMath.Symbolics": "[1.0.0, )"
+        }
+      },
+      "naturplaymath.core": {
+        "type": "Project"
+      },
+      "naturplaymath.numerics": {
+        "type": "Project",
+        "dependencies": {
+          "NaturplayMath.Core": "[1.0.0, )",
+          "NaturplayMath.Symbolics": "[1.0.0, )"
+        }
+      },
+      "naturplaymath.symbolics": {
+        "type": "Project",
+        "dependencies": {
+          "NaturplayMath.Core": "[1.0.0, )"
+        }
+      }
+    }
+  }
+}

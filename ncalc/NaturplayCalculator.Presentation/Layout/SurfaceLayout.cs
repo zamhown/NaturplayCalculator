@@ -8,7 +8,7 @@ namespace NaturplayCalculator.Presentation.Layout;
 /// <summary>How the writing page and the key instrument share the window.</summary>
 public enum SurfacePosture { Portrait, Landscape, Slim }
 
-/// <summary>A key's family. The host gives each family one tonal tier.</summary>
+/// <summary>A key's family. Modifier and Clear keys are controls that stand outside the cards.</summary>
 public enum KeyGroup { Modifier, Clear, Function, Template, Constant, Digit, Structure, Arithmetic, Equals }
 
 public readonly record struct LayoutRect(double X, double Y, double Width, double Height)
@@ -42,6 +42,13 @@ public readonly record struct LayoutRect(double X, double Y, double Width, doubl
 /// Index addresses <see cref="ScientificKeypad"/> for functions and templates.</summary>
 public sealed record KeySlot(KeyGroup Group, string Label, int Index, LayoutRect Bounds);
 
+/// <summary>A card's tonal tier. The host gives each tone one fill.</summary>
+public enum KeyTone { Function, Number, Operator }
+
+/// <summary>A rounded card that carries one block of abutting key cells, in design units.
+/// The control keys 2nd, ƒ, DEL and AC stand outside the cards.</summary>
+public sealed record KeyCard(KeyTone Tone, LayoutRect Bounds);
+
 /// <summary>
 /// The single source of window geometry for the Mac surface. Every rectangle is
 /// in design units below the native title bar; the host scales the surface by
@@ -66,6 +73,7 @@ public sealed class SurfaceLayout
     private static readonly string[] SymbolicConstants = { "e", "π", "i", "x" };
     private static readonly string[][] DigitRows = { new[] { "7", "8", "9" }, new[] { "4", "5", "6" }, new[] { "1", "2", "3" } };
     private readonly List<KeySlot> keys = new();
+    private readonly List<KeyCard> cards = new();
 
     private SurfaceLayout(SurfacePosture posture, double scale, double width, double height, bool symbolic)
     {
@@ -83,6 +91,8 @@ public sealed class SurfaceLayout
     public LayoutRect Page { get; private set; }
     public LayoutRect Navigation { get; private set; }
     public IReadOnlyList<KeySlot> Keys => keys;
+    /// <summary>The cards under the keys: one per block of functions, numbers or operators.</summary>
+    public IReadOnlyList<KeyCard> Cards => cards;
     /// <summary>Converts a native point size to design units. Window chrome grows
     /// with a large window but never shrinks below its native size.</summary>
     public double ChromeScale => Math.Max(1, Scale) / Scale;
@@ -160,11 +170,14 @@ public sealed class SurfaceLayout
         Navigation = new LayoutRect(nx, top, nw, header);
         AddNumbers(nx, bodyTop, nw / 3, row, wideZero: false);
         AddRow(KeyGroup.Clear, new[] { "DEL", "AC" }, ox, top, ow / 2, header);
-        AddRow(KeyGroup.Structure, new[] { "(", ")", "(-)" }, ox, bodyTop, ow / 3, slot);
+        AddRow(KeyGroup.Structure, new[] { "(", ")", "group" }, ox, bodyTop, ow / 3, slot);
         AddRow(KeyGroup.Arithmetic, new[] { "+", "−" }, ox, bodyTop + slot, ow / 2, slot);
         AddRow(KeyGroup.Arithmetic, new[] { "×", "÷" }, ox, bodyTop + 2 * slot, ow / 2, slot);
         AddTemplates(ox, bodyTop + 3 * slot, ow / 2, slot);
         Add(KeyGroup.Equals, "=", -1, ox, bodyTop + 6 * slot, ow, body - 6 * slot);
+        AddCard(KeyTone.Function, fx, bodyTop, fw, body);
+        AddCard(KeyTone.Number, nx, bodyTop, nw, body);
+        AddCard(KeyTone.Operator, ox, bodyTop, ow, body);
         FormulaScale = ReadableFormula(1);
     }
 
@@ -196,12 +209,16 @@ public sealed class SurfaceLayout
         AddTemplates(right, upper, key, row);
         AddRow(KeyGroup.Structure, new[] { "(", ")" }, right, upper + 3 * row, key, row);
         // The separator sits by the matrix and data keys that use it; the pad keeps a wide 0.
-        AddRow(KeyGroup.Structure, new[] { ",", "(-)" }, right, upper + 4 * row, key, row);
+        AddRow(KeyGroup.Structure, new[] { ",", "group" }, right, upper + 4 * row, key, row);
         AddNumbers(x, lower, key, row, wideZero: true);
         AddRow(KeyGroup.Clear, new[] { "DEL", "AC" }, right, lower, key, row);
         AddRow(KeyGroup.Arithmetic, new[] { "+", "−" }, right, lower + row, key, row);
         AddRow(KeyGroup.Arithmetic, new[] { "×", "÷" }, right, lower + 2 * row, key, row);
         Add(KeyGroup.Equals, "=", -1, right, lower + 3 * row, 2 * key, 2 * row);
+        AddCard(KeyTone.Function, x, upper, 3 * key, 5 * row);
+        AddCard(KeyTone.Operator, right, upper, 2 * key, 5 * row);
+        AddCard(KeyTone.Number, x, lower, 3 * key, 5 * row);
+        AddCard(KeyTone.Operator, right, lower + row, 2 * key, 4 * row);
         FormulaScale = ReadableFormula(Math.Clamp(Page.Width / 560, 1, 1.25));
     }
 
@@ -234,12 +251,14 @@ public sealed class SurfaceLayout
         AddFunctions(CompactFunctions, x, functionTop, key, row);
         for (int i = 0; i < 4; i++)
             Add(KeyGroup.Template, ScientificKeypad.Templates[i].First.Operation, i, column, functionTop + i * row, key, row);
-        AddRow(KeyGroup.Structure, new[] { "(", ")", "(-)" }, x, functionTop + 3 * row, key, row);
+        AddRow(KeyGroup.Structure, new[] { "(", ")", "group" }, x, functionTop + 3 * row, key, row);
         AddNumbers(x, numberTop, key, row, wideZero: false);
         string[] operators = { "÷", "×", "−", "+" };
         for (int i = 0; i < operators.Length; i++)
             Add(KeyGroup.Arithmetic, operators[i], -1, column, numberTop + i * row, key, row);
         Add(KeyGroup.Equals, "=", -1, column, numberTop + 4 * row, key, row);
+        AddCard(KeyTone.Function, x, functionTop, span, 4 * row);
+        AddCard(KeyTone.Number, x, numberTop, span, 5 * row);
         FormulaScale = ReadableFormula(1);
     }
 
@@ -284,6 +303,9 @@ public sealed class SurfaceLayout
     {
         for (int i = 0; i < labels.Count; i++) Add(group, labels[i], -1, x + i * width, y, width, height);
     }
+
+    private void AddCard(KeyTone tone, double x, double y, double width, double height) =>
+        cards.Add(new KeyCard(tone, new LayoutRect(x, y, width, height)));
 
     private void Add(KeyGroup group, string label, int index, double x, double y, double width, double height) =>
         keys.Add(new KeySlot(group, label, index, new LayoutRect(x, y, width, height)));

@@ -25,7 +25,8 @@ public static class ScientificKeypad
         P(K("tan", @"\operatorname{tan}", "正切"), K("atan", @"\operatorname{tan}^{\operatorname{−1}}", "反正切")),
         P(K("ln", @"\operatorname{ln}", "自然对数"), K("eˣ", @"e^{\square}", "自然指数")),
         P(K("log", @"\operatorname{log}", "常用对数（以 10 为底）"), K("10ˣ", @"10^{\square}", "以 10 为底的指数")),
-        P(K("abs", @"|\square|", "绝对值；矩阵的行列式")),
+        // Bars as the page draws them for an absolute value: rules centred on the operand.
+        P(K("abs", @"\left|\square\right|", "绝对值；矩阵的行列式")),
         P(K("sinh", @"\operatorname{sinh}", "双曲正弦"), K("asinh", @"\operatorname{sinh}^{\operatorname{−1}}", "反双曲正弦")),
         P(K("cosh", @"\operatorname{cosh}", "双曲余弦"), K("acosh", @"\operatorname{cosh}^{\operatorname{−1}}", "反双曲余弦")),
         P(K("tanh", @"\operatorname{tanh}", "双曲正切"), K("atanh", @"\operatorname{tanh}^{\operatorname{−1}}", "反双曲正切")),
@@ -47,6 +48,10 @@ public static class ScientificKeypad
         P(K("%", @"\%", "百分数（除以 100）")),
         P(K("Ans", @"\operatorname{Ans}", "上一次计算的答案"))
     };
+
+    /// <summary>Encloses the whole row, or the selection, as one operand: the next postfix,
+    /// power, fraction or arithmetic key then applies to all of it.</summary>
+    public static ScientificKey Group { get; } = K("group", @"\left(\square\right)", "把这一行（或选中的部分）括成一个整体，下一步运算作用于整体");
 
     public static IReadOnlyList<ScientificKey> Extra { get; } = new[]
     {

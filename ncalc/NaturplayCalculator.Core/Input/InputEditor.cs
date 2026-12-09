@@ -25,12 +25,28 @@ namespace NaturplayCalculator.Input
         /// <summary>Inserts a calculator literal key. Constants are complete values,
         /// whereas adjacent digit keys continue the current number. Ordinary text
         /// insertion and pasted scientific notation retain their original semantics.</summary>
-        public static InputEdit InsertKey(string text, int caret, int selectionLength, string key)
+        /// <param name="closesScope">The text is a scoped buffer whose delimiters lie outside it,
+        /// so a closing parenthesis leaves that scope instead of needing an open group.</param>
+        public static InputEdit InsertKey(string text, int caret, int selectionLength, string key, bool closesScope = false)
         {
             if (text == null || key == null) throw new ArgumentNullException();
             bool digit = key.Length == 1 && key[0] >= '0' && key[0] <= '9';
             bool point = key == ".";
             bool constant = key == "e" || key == "π" || key == "i" || key == "Ans";
+            if (key == ")" && selectionLength == 0 && !closesScope)
+            {
+                // A closing parenthesis closes the group that is open at the cursor. With no group
+                // to close it writes nothing. A group that already has its closing parenthesis
+                // needs no second one: the key moves past the one that is there.
+                int at = Math.Max(0, Math.Min(text.Length, caret));
+                if (!HasOpenGroup(text, at, out bool closedLater)) return new InputEdit { Text = text, Caret = at };
+                if (closedLater)
+                {
+                    int next = at;
+                    while (next < text.Length && char.IsWhiteSpace(text[next])) next++;
+                    return new InputEdit { Text = text, Caret = next < text.Length && text[next] == ')' ? next + 1 : at };
+                }
+            }
             if (!digit && !point && !constant) return Insert(text, caret, selectionLength, key);
             caret = Math.Max(0, Math.Min(text.Length, caret));
             int length = Math.Max(0, Math.Min(text.Length - caret, selectionLength));
@@ -75,6 +91,24 @@ namespace NaturplayCalculator.Input
                 Text = remaining.Insert(caret, inserted),
                 Caret = caret + prefix.Length + key.Length
             };
+        }
+
+        // Whether a group is open at the cursor, and whether its closing parenthesis already
+        // stands somewhere after the cursor.
+        private static bool HasOpenGroup(string text, int caret, out bool closedLater)
+        {
+            closedLater = false;
+            int depth = 0, open = 0; bool comment = false, escaped = false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (i == caret) { open = depth; if (open == 0) return false; }
+                char c = text[i];
+                if (comment) { if (c == ']' && !escaped) comment = false; escaped = c == '\\' && !escaped; continue; }
+                if (c == '[') { comment = true; escaped = false; continue; }
+                if (c == '(') depth++;
+                if (c == ')' && depth > 0 && --depth < open && i >= caret) { closedLater = true; return true; }
+            }
+            return caret >= text.Length ? depth > 0 : open > 0;
         }
 
         private enum LiteralKind { Number, Value, Prefix, Open, Close, Postfix, Operator }

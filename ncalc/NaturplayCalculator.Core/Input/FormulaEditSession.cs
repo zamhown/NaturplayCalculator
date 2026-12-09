@@ -51,15 +51,18 @@ namespace NaturplayCalculator.Input
             scoped = region != null;
             closesParenthesis = HasClosingParenthesis(source, region);
             protect = region?.RequiresGrouping ?? false;
-            // Existing source grouping is retained outside the native input buffer.
-            // An unfinished opening group is closed on the first actual edit.
-            while (region != null && start < end && source[start] == '(')
+            // The pair that belongs to the region itself is retained outside the native input
+            // buffer; a parenthesis written inside it is content. An unfinished opening group
+            // is closed on the first actual edit.
+            if (region != null && start < end && source[start] == '(')
             {
                 int closing = ClosingAt(source, start, end);
-                if (closing >= 0 && closing != end - 1) break;
-                start++;
-                if (closing < 0) pendingClose += ")"; else end--;
-                protect = false;
+                if (closing < 0 || closing == end - 1)
+                {
+                    start++;
+                    if (closing < 0) pendingClose += ")"; else end--;
+                    protect = false;
+                }
             }
             prefix = source.Substring(0, start); suffix = source.Substring(end);
             Buffer = source.Substring(start, end - start); Source = source;
@@ -135,7 +138,8 @@ namespace NaturplayCalculator.Input
                 // at an outside stop becomes '*0.' rather than an incomplete '*.'.
                 text = text.Insert(local, "*"); local++;
             }
-            var edit = InputEditor.InsertKey(text, local, selectionLength, key);
+            // Only at its end can a closing parenthesis leave the scope; elsewhere it needs a group to close.
+            var edit = InputEditor.InsertKey(text, local, selectionLength, key, scoped && local >= text.Length);
             return ReplaceBuffer(edit.Text, edit.Caret);
         }
         public InputEdit Delete(int sourceCaret, int selectionLength, bool backward)
@@ -170,15 +174,29 @@ namespace NaturplayCalculator.Input
         private static bool HasClosingParenthesis(string source, TexEditRegion region)
         {
             if (region == null) return false;
+            bool written = region.InputStart < source.Length && source[region.InputStart] == '(';
             try
             {
                 var owner = FindOwner(new ExpressionParser().ParsePreview(source).Root, region);
                 if (owner != null)
-                    return owner.Kind == ExpressionKind.Function && owner.Text != "sqrt" && owner.Text != "Abs"
-                        && owner.Text != "fact" && owner.Text != "dfact" && owner.Text != "transpose";
+                {
+                    // The operand of a postfix sign stands in written parentheses; a function
+                    // has parentheses of its own; a radical and bars have none.
+                    if (owner.Kind == ExpressionKind.Function)
+                        return owner.Text == "fact" || owner.Text == "dfact" || owner.Text == "transpose" ? written
+                            : owner.Text != "sqrt" && owner.Text != "Abs";
+                    // The base of a power and the value of a percentage stand in written
+                    // parentheses too. Every other operand of these structures is a slot.
+                    var first = owner.Children[0];
+                    bool percent = owner.Text == "/" && owner.SourceIndex >= 0 && owner.SourceIndex < source.Length && source[owner.SourceIndex] == '/'
+                        && owner.Children[1].Kind == ExpressionKind.Number && owner.Children[1].Text == "100"
+                        && owner.Children[1].SourceStart == owner.SourceIndex + 1 && owner.Children[1].SourceLength == 3;
+                    return written && owner.Kind == ExpressionKind.Binary && (owner.Text == "^" || percent)
+                        && first.SourceStart == region.InputStart && first.SourceLength == region.InputLength;
+                }
             }
             catch (MathException) { }
-            return region.InputStart < source.Length && source[region.InputStart] == '(';
+            return written;
         }
 
         private static ExpressionNode FindOwner(ExpressionNode node, TexEditRegion region)
@@ -199,12 +217,9 @@ namespace NaturplayCalculator.Input
         public static void GetContentRange(string source, TexEditRegion region, out int start, out int end)
         {
             start = region?.InputStart ?? 0; end = start + (region?.InputLength ?? source.Length);
-            while (region != null && start < end && source[start] == '(')
-            {
-                int closing = ClosingAt(source, start, end);
-                if (closing >= 0 && closing != end - 1) break;
-                start++; if (closing >= 0) end--;
-            }
+            if (region != null && start < end && source[start] == '('
+                && ClosingAt(source, start, end) is var closing && (closing < 0 || closing == end - 1))
+            { start++; if (closing >= 0) end--; }
         }
 
         private static int ClosingAt(string text, int start, int end)

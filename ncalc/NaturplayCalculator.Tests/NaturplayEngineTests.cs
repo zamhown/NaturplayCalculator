@@ -8,6 +8,7 @@ using Xunit;
 namespace NaturplayCalculator.Tests
 {
     /// <summary>The calculation engine is NaturplayMath: exact values, certified digits and its error categories.</summary>
+    [Collection(CalculationMessagesCollection.Name)]
     public class NaturplayEngineTests
     {
         private static CalculationValue Evaluate(string input, CalculationMode mode = CalculationMode.Numeric, bool radians = true, CalculationValue ans = null)
@@ -56,9 +57,9 @@ namespace NaturplayCalculator.Tests
 
         [Theory]
         [InlineData("1/0", "division_by_zero", 2, 1)]
-        [InlineData("(1,2,,2,4)^-1", "error_33", 0, 13)]
-        [InlineData("(1,2)+(1,2,,3,4)", "error_31", 0, 16)]
-        [InlineData("sin(1,2)", "error_16", 3, 5)]
+        [InlineData("(1,2,,2,4)^-1", "singular_matrix", 0, 13)]
+        [InlineData("(1,2)+(1,2,,3,4)", "matrix_dimension_mismatch", 0, 16)]
+        [InlineData("sin(1,2)", "matrix_not_supported", 3, 5)]
         [InlineData("2.5!", "integer_required", 0, 3)]
         public void EngineErrorsUseApplicationMessagesAndSpans(string input, string key, int start, int length)
         {

@@ -84,3 +84,7 @@ CI 顺序为仓库检查 → 三系统可移植回归/脚本测试与 Windows �
 ## 参考
 
 工程配置依据 [GitHub Actions 安全指南](https://docs.github.com/en/actions/reference/security/secure-use)、[Dependabot 配置](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference)和 [.NET SDK 选择规则](https://learn.microsoft.com/en-us/dotnet/core/tools/global-json)。
+
+## 手写识别包
+
+`ncalc/Naturplay.Handwriting` 的模型以不超过 48 MiB 的分片存放在 `Model/`，由 `build/Naturplay.Handwriting.Model.targets` 在构建时拼接；需要模型的工程（Windows 应用的 x64／ARM64、macOS 应用的 arm64、测试与评测）引入这个文件。更换模型时更新分片、`Model/MODEL.md` 与 `HandwritingModel.Sha256`，并运行评测 `run --check`。字形图集 `glyph-atlas.gz` 在字体变化后用 `make-glyph-atlas.ps1`（Windows）重新生成。方法与基线见 [手写输入](handwriting.md)。

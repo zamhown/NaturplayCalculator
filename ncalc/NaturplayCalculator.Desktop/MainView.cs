@@ -41,7 +41,7 @@ public sealed partial class MainView : UserControl
     private FormulaCaretMap? caretMap;
     private FormulaCaretSlot? formulaCaret;
     private FormulaEditSession? formulaEdit;
-    private bool updating, loaded, dark, shifted, showSteps, alwaysOnTop, acrylic = true, showTape = true;
+    private bool updating, loaded, dark, shifted, showSteps = true, alwaysOnTop, acrylic = true, showPreview = true;
     private ElementTheme theme = ElementTheme.Default;
     private string? notification;
     private string previousText = "";
@@ -50,11 +50,11 @@ public sealed partial class MainView : UserControl
     public MainView(Window window)
     {
         this.window = window;
-        dataDirectory = Environment.GetEnvironmentVariable("NATURPLAY_DATA_DIR")
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support", "Naturplay Calculator");
-        store = new FileSessionStore(dataDirectory);
+        dataDirectory = Environment.GetEnvironmentVariable("NATURPLAY_DATA_DIR") ?? NativeWindow.DataDirectory;
+        store = new FileSessionStore(dataDirectory, NativeWindow.LegacySession);
+        CalculatorMessages.Configure();
         ReadPreferences();
-        dark = theme == ElementTheme.Dark || theme == ElementTheme.Default && MacWindowIntegration.IsSystemDark;
+        dark = theme == ElementTheme.Dark || theme == ElementTheme.Default && NativeWindow.IsSystemDark;
         BuildSurface();
         Loaded += async (_, _) =>
         {
@@ -67,12 +67,13 @@ public sealed partial class MainView : UserControl
             IsEnabled = true;
             if (store.HadReadError) notification = store.RecoveredFromBackup ? "已从备份恢复会话" : "上次会话无法读取，原文件已保留";
             SyncInput(); Refresh();
-            nativeEditMenuInstalled = MacEditMenu.Install(UndoEdit, RedoEdit);
+            nativeEditMenuInstalled = NativeEditMenu.Install(UndoEdit, RedoEdit);
             InstallNativeScientificKeyboard();
             UpdateEditorTools();
-            if (alwaysOnTop && !MacWindowIntegration.SetAlwaysOnTop(true)) alwaysOnTop = false;
+            if (alwaysOnTop && !NativeWindow.SetAlwaysOnTop(true)) alwaysOnTop = false;
             UpdateModeButtons();
             input.Focus(FocusState.Programmatic);
+            if (pendingExpression is { } opened) { pendingExpression = null; OpenExpression(opened); }
         };
         SizeChanged += (_, _) => UpdateAdaptiveLayout();
         saveTimer.Tick += async (_, _) => { saveTimer.Stop(); await SaveAsync(); };
@@ -80,36 +81,39 @@ public sealed partial class MainView : UserControl
         appearanceTimer.Tick += (_, _) =>
         {
             WriteWindowDiagnostics();
-            if (dialogOpen || composing || appearanceFingerprint == MacWindowIntegration.AppearanceFingerprint(theme)) return;
-            dark = theme == ElementTheme.Dark || theme == ElementTheme.Default && MacWindowIntegration.IsSystemDark;
+            if (dialogOpen || composing || appearanceFingerprint == NativeWindow.AppearanceFingerprint(theme)) return;
+            dark = theme == ElementTheme.Dark || theme == ElementTheme.Default && NativeWindow.IsSystemDark;
             RebuildSurfacePreservingInput();
         };
         appearanceTimer.Start();
-        window.Activated += (_, _) => { if (loaded && !MacScientificKeyboard.IsInstalled) InstallNativeScientificKeyboard(); };
-        window.Closed += (_, _) => MacScientificKeyboard.Remove();
+        window.Activated += (_, _) => { if (loaded && !NativeKeyboard.IsInstalled) InstallNativeScientificKeyboard(); };
+        window.Closed += (_, _) => NativeKeyboard.Remove();
     }
 
     private TextBlock Text(string text, double size = 13, bool secondary = false)
     {
         // Symbols stand alone; punctuation stays on the same baseline as digits.
         TextBlock label = text is "=" or "≡" or "+" or "−" or "×" or "÷" or "±" or "√" or "(" or ")" or "‹" or "›"
-            ? new CenteredSymbol() : new TextBlock();
+            ? CenteredSymbol.Create() : new TextBlock();
         label.Text = text; label.FontSize = size;
-        // Helvetica Neue falls back to Apple Symbols for the menu glyph. Make
+        // The interface font falls back to another face for the menu glyph. Make
         // that choice explicit so ink measurement uses the font that draws it.
-        label.FontFamily = new FontFamily(text == "≡" ? "Apple Symbols" : "Helvetica Neue");
+        label.FontFamily = new FontFamily(text == "≡" ? NativeWindow.SymbolFont : NativeWindow.InterfaceFont);
         label.FontWeight = Microsoft.UI.Text.FontWeights.Normal;
         label.Foreground = SystemBrush(secondary ? "secondaryLabelColor" : "labelColor");
         label.VerticalAlignment = VerticalAlignment.Center;
         return label;
     }
     private static StackPanel Row(double spacing = 8) => new() { Orientation = Orientation.Horizontal, Spacing = spacing, VerticalAlignment = VerticalAlignment.Center };
+    // Shortcuts are written once, in Mac notation; Windows names its own keys.
+    private static string Keys(string text) => OperatingSystem.IsWindows() ? ShortcutText.ForWindows(text) : text;
+    private static string OnWindows(string mac, string windows) => OperatingSystem.IsWindows() ? windows : mac;
     private Button Button(string label, Action action, string? accessible = null, bool quiet = true)
     {
         var button = new Button
         {
             Content = Text(label), Padding = new Thickness(12, 7, 12, 7), CornerRadius = new CornerRadius(5),
-            Style = (Style)Application.Current.Resources["InstrumentButtonStyle"],
+            Style = NativeWindow.Style("InstrumentButtonStyle"),
             Foreground = SystemBrush("labelColor"),
             Background = quiet ? TransparentBrush() : SystemBrush("secondarySystemFillColor"),
             BorderBrush = TransparentBrush(), BorderThickness = new Thickness(0), MinWidth = 0,
@@ -136,10 +140,10 @@ public sealed partial class MainView : UserControl
         switch (label)
         {
             case "=": _ = CalculateAsync(); return;
-            case "AC": Clear(); return;
+            case "AC": EraseSheet(); sheetPlacement = null; Clear(); return;
             case "matrix": _ = ShowMatrixTemplateAsync(); return;
             case "矩阵": case "ƒ": return;
-            case "⌫": DeleteScientific(true); return;
+            case "⌫": if (!RemoveLastStroke()) DeleteScientific(true); return;
             default:
                 if (!ApplyOperator(label)) Insert(label);
                 return;
@@ -149,6 +153,14 @@ public sealed partial class MainView : UserControl
     private void ConsumeShift() { if (shifted) { shifted = false; ApplyShift(); } }
     private void DeleteScientific(bool backward)
     {
+        // Parentheses and slot delimiters come in pairs: beside a structure the key steps
+        // into it, and the structure goes once what it holds is gone.
+        if (caretMap != null && ActiveInput.SelectionLength == 0 && !workspace.Session.DraftIsSolved)
+        {
+            var current = formulaEdit == null ? caretMap.FromText(input.SelectionStart, preferRootScope: true)
+                : formulaCaret ?? caretMap.FromText(CaretPosition);
+            if (caretMap.EnterForDeletion(current, backward) is { } inside) { SelectFormulaCaret(inside); return; }
+        }
         var parent = formulaEdit == null ? null : caretMap?.ParentScope(formulaEdit, formulaCaret, !backward);
         var edit = formulaEdit?.Delete(CaretPosition, formulaInput.SelectionLength, backward)
             ?? ScientificDeletion.Delete(input.Text, input.SelectionStart, input.SelectionLength, backward);
@@ -194,6 +206,11 @@ public sealed partial class MainView : UserControl
         RenderFormulas(); UpdateStatus(); QueueSave();
         if (edit.ExitsFormulaScope && parentScope != null && caretMap != null)
             SelectFormulaCaret(caretMap.FromGeometry(parentScope.Geometry));
+        // A deletion that removes a whole template leaves its slot. The cursor then stands in
+        // whatever encloses that place, not in the formula as a line of text.
+        else if (edit.ExitsFormulaScope && caretMap != null && edit.Text.Length > 0
+            && caretMap.FromGeometry(caretMap.FromText(edit.Caret).Geometry) is { Region: not null } enclosing)
+            SelectFormulaCaret(enclosing);
         RememberEditorPosition();
     }
 
@@ -238,11 +255,6 @@ public sealed partial class MainView : UserControl
     }
 
     private void Clear() { ConsumeShift(); workspace.Edit("", WorkspaceEditContext.NewCalculation); SyncInput(); Refresh(); input.Focus(FocusState.Programmatic); QueueSave(); }
-    private void ChangeMode(CalculationMode mode)
-    {
-        if (workspace.Session.Mode == mode) return;
-        workspace.SetMode(mode); Refresh(); QueueSave();
-    }
     private void Refresh() { UpdateModeButtons(); RenderFormulas(); UpdateStatus(); RememberEditorPosition(); }
     private void UpdateModeButtons()
     {
@@ -257,9 +269,12 @@ public sealed partial class MainView : UserControl
         AutomationProperties.SetHelpText(symbolic, isNumeric ? "切换为符号计算" : "已选择");
         angle.Content = Caption(workspace.Session.DraftUseRadians ? "RAD" : "DEG");
         steps.Background = showSteps ? SystemBrush("secondarySystemFillColor") : TransparentBrush();
+        handwritingButton.Background = handwriting ? SystemBrush("secondarySystemFillColor") : TransparentBrush();
+        AutomationProperties.SetHelpText(handwritingButton, handwriting ? "手写输入已打开" : "手写输入已关闭");
         AutomationProperties.SetHelpText(steps, showSteps ? "计算过程已显示" : "计算过程已隐藏");
         pin.Background = alwaysOnTop ? SystemBrush("secondarySystemFillColor") : TransparentBrush();
-        ToolTipService.SetToolTip(pin, alwaysOnTop ? "取消置顶并恢复 Dock 入口" : "置顶到所有桌面与全屏空间（暂时隐藏 Dock 入口）");
+        ToolTipService.SetToolTip(pin, alwaysOnTop ? OnWindows("取消置顶并恢复 Dock 入口", "退出画中画")
+            : OnWindows("置顶到所有桌面与全屏空间（暂时隐藏 Dock 入口）", "画中画：缩为始终在最前的小窗"));
     }
 
     private async Task CalculateAsync()
@@ -290,12 +305,13 @@ public sealed partial class MainView : UserControl
         var previousFormula = inputFormula;
         double previousOffset = inputFormulaScroll?.HorizontalOffset ?? 0;
         bool preserveVerticalCenter = inputFormulaWasEditing && workspace.Result == null;
-        formulas.Children.Clear(); inputFormula = null; caretMap = null; sourceFallback = null;
+        formulas.Children.Clear(); inputFormula = null; caretMap = null; sourceFallback = null; previewRow = null;
+        RenderSheet();
+        RequestPreview();
         inputFormulaScroll = resultFormulaScroll = null;
         inputFormulaWasEditing = false;
         // Formula type follows the page; helper text keeps its native size.
         double type = renderedFormulaScale = layout.FormulaScale, chrome = renderedChromeScale = layout.ChromeScale;
-        foreach (var row in TapeRows(type)) formulas.Children.Add(row);
         if (workspace.DisplayResult == null) risenResult = null;
         string source = workspace.Session.Draft;
         if (source.Length == 0)
@@ -305,7 +321,7 @@ public sealed partial class MainView : UserControl
             prompt.FontWeight = Microsoft.UI.Text.FontWeights.Light;
             prompt.Foreground = SystemBrush("placeholderTextColor");
             welcome.Children.Add(prompt);
-            welcome.Children.Add(Text(layout.Posture == SurfacePosture.Landscape ? "直接输入，或从右侧的按键开始" : "直接输入，或从下面的按键开始", 12 * chrome, true));
+            welcome.Children.Add(InputWays(12 * chrome));
             formulas.Children.Add(welcome);
             PositionInputBridge();
             return;
@@ -318,14 +334,14 @@ public sealed partial class MainView : UserControl
             {
                 sourceFallback = Text(source, 16 * type); sourceFallback.TextWrapping = TextWrapping.Wrap;
                 formulas.Children.Add(sourceFallback);
-                formulas.Children.Add(Text("回车展开 · ⌘L 文本编辑", 12 * chrome, true));
+                formulas.Children.Add(Text(Keys("回车展开 · ⌘L 文本编辑"), 12 * chrome, true));
             }
             PositionInputBridge();
             return;
         }
         try
         {
-            var preview = ExpressionPreview.Create(source, workspace.Session.Mode == CalculationMode.Symbolic, true);
+            var preview = ExpressionPreview.Create(source, workspace.Session.Mode == CalculationMode.Symbolic);
             inputFormula = NewFormula(preview.Formula.Latex, (workspace.Result == null ? 32 : 26) * type, workspace.Result != null,
                 previousFormula, animate: true, preserveVerticalCenter: preserveVerticalCenter);
             inputFormulaWasEditing = workspace.Result == null;
@@ -341,6 +357,7 @@ public sealed partial class MainView : UserControl
             inputScroll.ViewChanged += (_, _) => PositionInputBridge();
             inputFormula.LayoutUpdated += (_, _) => PositionInputBridge();
             formulas.Children.Add(inputScroll);
+            AddPreviewRow(type);
             if (showSteps && workspace.Content?.Calculation is { } calculation)
             {
                 var formatter = new ExpressionTexFormatter();
@@ -385,7 +402,7 @@ public sealed partial class MainView : UserControl
         {
             sourceFallback = Text(source, 24 * type); sourceFallback.TextWrapping = TextWrapping.Wrap;
             formulas.Children.Add(sourceFallback);
-            formulas.Children.Add(Text("继续输入 · ⌘L 文本编辑", 12 * chrome, true));
+            formulas.Children.Add(Text(Keys("继续输入 · ⌘L 文本编辑"), 12 * chrome, true));
             PositionInputBridge();
             System.Diagnostics.Debug.WriteLine(ex);
         }
@@ -396,9 +413,35 @@ public sealed partial class MainView : UserControl
     {
         var view = new FormulaView();
         view.SetFormula(latex, size, SystemColor(secondary ? "secondaryLabelColor" : "labelColor"),
-            SystemColor("controlAccentColor"), SystemColor("tertiarySystemFillColor"), transitionFrom, animate, preserveVerticalCenter);
+            SystemColor("controlAccentColor"), SlotColor(), transitionFrom, animate, preserveVerticalCenter);
         return view;
     }
+
+    // A stored calculation is shown as the formula it is, never as its stored text.
+    private FrameworkElement InputLabel(string source, double size, double maxWidth)
+    {
+        if (ExpressionPreview.IsMathCandidate(source))
+            try
+            {
+                // An older record gets the parentheses that used to be drawn without being stored.
+                var formula = NewFormula(ExpressionPreview.Create(SourceCanonicalizer.Normalize(source), true, true).Formula.Latex, size, true);
+                formula.IsHitTestVisible = false;
+                return new ScrollViewer
+                {
+                    Content = formula, MaxWidth = maxWidth, IsHitTestVisible = false, IsTabStop = false,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    HorizontalScrollMode = ScrollMode.Disabled, VerticalScrollMode = ScrollMode.Disabled
+                };
+            }
+            catch (Exception ex) when (ex is MathException or TexParseException) { }
+        var label = Text(source, Math.Max(11, size * .75), true);
+        label.TextTrimming = TextTrimming.CharacterEllipsis; label.MaxWidth = maxWidth;
+        label.FontFamily = new FontFamily(NativeWindow.InterfaceFont);
+        return label;
+    }
+
+    private static string RecallName(HistoryRecord record) =>
+        record.Answer == null ? "恢复这条算式" : "恢复这条算式，结果 " + record.Answer.DisplayText;
 
     private void SelectFormulaCaret(FormulaCaretSlot slot)
     {
@@ -442,7 +485,7 @@ public sealed partial class MainView : UserControl
     private void UpdateCaret()
     {
         if (updating || composing) return;
-        if (caretMap == null || inputFormula == null) { PositionInputBridge(); RememberEditorPosition(); return; }
+        if (caretMap == null || inputFormula == null) { UpdateSheetCaret(); PositionInputBridge(); RememberEditorPosition(); return; }
         int length = ActiveInput.SelectionLength;
         if (length > 0 && selectionAnchor != null && selectionFocus != null)
         {
@@ -459,6 +502,7 @@ public sealed partial class MainView : UserControl
         inputFormula.ShowScope(region == null ? null : new TexSpan(region.TexStart, region.TexLength), SystemColor("secondaryLabelColor"));
         PositionInputBridge();
         EnsureFormulaCaretVisible();
+        UpdateSheetCaret();
         RememberEditorPosition();
     }
 
@@ -506,8 +550,7 @@ public sealed partial class MainView : UserControl
         foreach (var record in workspace.Session.History.AsEnumerable().Reverse())
         {
             var content = new StackPanel { Spacing = 12 };
-            var label = Text(record.Input, 11, true); label.TextTrimming = TextTrimming.CharacterEllipsis; label.MaxWidth = 290; label.HorizontalAlignment = HorizontalAlignment.Left;
-            label.FontFamily = new FontFamily("Helvetica Neue");
+            var label = InputLabel(record.Input, 15, 290); label.HorizontalAlignment = HorizontalAlignment.Left;
             content.Children.Add(label);
             if (record.Answer != null)
             {
@@ -520,7 +563,7 @@ public sealed partial class MainView : UserControl
                 catch (TexParseException) { content.Children.Add(Text(record.Answer.DisplayText, 17)); }
             }
             else content.Children.Add(Text(record.Kind.ToUpperInvariant(), 17));
-            var button = Button("", () => { workspace.Recall(record); SyncInput(); Refresh(); QueueSave(); recalled?.Invoke(); }, "恢复 " + record.Input);
+            var button = Button("", () => { workspace.Recall(record); SyncInput(); Refresh(); QueueSave(); recalled?.Invoke(); }, RecallName(record));
             ToolTipService.SetToolTip(button, (record.Mode == CalculationMode.Symbolic ? "符号计算" : "数值计算") + " · " + (record.UseRadians ? "RAD" : "DEG") + "\n" + record.Input);
             button.Content = content; button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.HorizontalAlignment = HorizontalAlignment.Stretch; button.Padding = new Thickness(0, 20, 0, 22);
@@ -580,13 +623,13 @@ public sealed partial class MainView : UserControl
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (!loaded || dialogOpen || composing) return;
-        bool command = MacWindowIntegration.IsCommandDown || Pressed(VirtualKey.Control) || Pressed(VirtualKey.LeftWindows) || Pressed(VirtualKey.RightWindows);
+        bool command = NativeWindow.IsCommandDown || Pressed(VirtualKey.Control) || Pressed(VirtualKey.LeftWindows) || Pressed(VirtualKey.RightWindows);
         // The local monitor already consumed scientific keys before dispatch.
         // A key it passed through belongs to native selection, composition or
         // a popup; do not process it a second time in Uno's routed event path.
-        if (MacScientificKeyboard.IsInstalled && !command) return;
-        bool shift = MacWindowIntegration.IsShiftDown || Pressed(VirtualKey.Shift);
-        bool option = MacWindowIntegration.IsOptionDown || Pressed(VirtualKey.Menu);
+        if (NativeKeyboard.IsInstalled && !command) return;
+        bool shift = NativeWindow.IsShiftDown || Pressed(VirtualKey.Shift);
+        bool option = NativeWindow.IsOptionDown || Pressed(VirtualKey.Menu);
         if (!command && shift && !option && e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down or VirtualKey.Home or VirtualKey.End)
         { e.Handled = true; ExtendFormulaSelection(e.Key); return; }
         if (!command && !shift && option && e.Key is VirtualKey.Left or VirtualKey.Right)
@@ -619,6 +662,8 @@ public sealed partial class MainView : UserControl
             e.Handled = true;
             if (!nativeEditMenuInstalled) { if (shift) RedoEdit(); else UndoEdit(); }
         }
+        // Windows also redoes with Ctrl+Y; a native Edit menu owns redo where one exists.
+        else if (command && !shift && e.Key == VirtualKey.Y && !nativeEditMenuInstalled) { e.Handled = true; RedoEdit(); }
         // Uno's TextBox owns the standard AppKit copy/cut/paste/select-all path.
         // Handling those again here would paste twice after the routed event bubbles.
         else if (!command && formulaEdit != null && caretMap != null && formulaCaret != null && !shift)

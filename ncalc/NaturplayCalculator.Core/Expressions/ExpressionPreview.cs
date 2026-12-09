@@ -28,6 +28,25 @@ namespace NaturplayCalculator.Expressions
             return true;
         }
 
+        /// <summary>The formula as standard TeX for the clipboard: what the page shows, without
+        /// the markers the editor keeps for itself. The operand still awaited at either end is
+        /// not part of the text. Null for text that is not a formula.</summary>
+        public static string ToTex(string input)
+        {
+            if (input == null) throw new ArgumentNullException(nameof(input));
+            if (input.Trim().Length == 0 || input.Length > ExpressionLimits.MaxLength || !IsMathCandidate(input)) return null;
+            try
+            {
+                var root = new ExpressionParser().ParsePreview(input).Root;
+                string tex = new ExpressionTexFormatter().Format(root, true, false, input, true).Latex;
+                const string box = @"\square ";
+                while (tex.StartsWith(box, StringComparison.Ordinal)) tex = tex.Substring(box.Length);
+                while (tex.EndsWith(box, StringComparison.Ordinal)) tex = tex.Substring(0, tex.Length - box.Length);
+                return tex;
+            }
+            catch (MathException) { return null; }
+        }
+
         public static ExpressionPreview Create(string input, bool implicitProducts = false, bool foldNumbers = false)
         {
             if (input == null) throw new ArgumentNullException(nameof(input));

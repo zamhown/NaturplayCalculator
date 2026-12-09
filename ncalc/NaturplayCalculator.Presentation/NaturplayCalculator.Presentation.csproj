@@ -6,5 +6,10 @@
   <ItemGroup>
     <ProjectReference Include="..\NaturplayCalculator.Core\NaturplayCalculator.Core.csproj" />
     <ProjectReference Include="..\Naturplay.Tex\Naturplay.Tex.csproj" />
+    <ProjectReference Include="..\Naturplay.Handwriting\Naturplay.Handwriting.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The glyphs of the formula fonts, made by Handwriting/make-glyph-atlas.ps1. -->
+    <EmbeddedResource Include="Handwriting\glyph-atlas.gz" LogicalName="glyph-atlas" />
   </ItemGroup>
 </Project>

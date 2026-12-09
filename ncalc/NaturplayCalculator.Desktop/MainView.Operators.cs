@@ -9,6 +9,18 @@ public sealed partial class MainView
 {
     private bool ApplyOperator(string operation, int matrixRows = 2, int matrixColumns = 2)
     {
+        // Inside an empty parenthesis there is no operand for a postfix key but the parenthesis
+        // itself: the key applies to it, and the cursor stays inside to write its content.
+        if (formulaEdit is { IsScoped: true } scope && scope.Buffer.Length == 0 && formulaInput.SelectionLength == 0
+            && OperatorEditor.TryApplyToEmptyGroup(scope.Source, CaretPosition, operation, out var whole))
+        {
+            formulaEdit = null;
+            ApplyEdit(InputEditor.Insert(whole.Text, whole.SelectionStart, 0, ""), false);
+            if (caretMap != null) SelectFormulaCaret(caretMap.AfterEdit(whole.SelectionStart, whole.SlotStart, whole.SlotStart));
+            ActiveInput.Focus(FocusState.Programmatic);
+            RememberEditorPosition();
+            return true;
+        }
         var field = formulaEdit == null ? input : formulaInput;
         string source = field.Text;
         int start = field.SelectionStart, length = field.SelectionLength;

@@ -13,6 +13,11 @@ public sealed partial class MainView
     // The visible cap sits this far inside each hit cell (InstrumentKeyStyle).
     private const double KeyCapInset = 3;
     private const double MathInset = 4, MathVerticalInset = 6;
+    // Words set the size of a key family. A structure such as a fraction is drawn a step
+    // larger, so its parts stay as legible as the words beside it.
+    private const double StructureScale = 1.3;
+    // Constants are written a step quieter than the digits they share a card with.
+    private readonly HashSet<FormulaView> quietFaces = new();
     private static readonly Dictionary<string, ScientificKey> ConstantKeys = new()
     {
         ["e"] = new("e", "e", "自然常数"), ["π"] = new("π", @"\pi", "圆周率"), ["i"] = new("i", "i", "虚数单位"),
@@ -21,7 +26,7 @@ public sealed partial class MainView
 
     private void BuildKeyboard()
     {
-        keyTypeSizes.Clear(); mathKeys.Clear(); renderedFaceSizes.Clear(); placedKeys.Clear(); keyPairs.Clear();
+        keyTypeSizes.Clear(); mathKeys.Clear(); renderedFaceSizes.Clear(); placedKeys.Clear(); keyPairs.Clear(); quietFaces.Clear();
         foreach (var running in turning.Values) running.Stop();
         turning.Clear();
         equalsKey = null;
@@ -39,45 +44,63 @@ public sealed partial class MainView
 
     private Button CreateKey(KeySlot slot) => slot.Group switch
     {
-        KeyGroup.Function => MathKey(ScientificKeypad.Functions[slot.Index], 22, slot.Group),
-        KeyGroup.Template => MathKey(ScientificKeypad.Templates[slot.Index], 24, slot.Group),
-        KeyGroup.Constant => MathKey(new ScientificKeyPair(ConstantKeys[slot.Label], ConstantKeys[slot.Label]), 30, slot.Group),
+        KeyGroup.Function => MathKey(ScientificKeypad.Functions[slot.Index], 17, slot.Group),
+        KeyGroup.Template => MathKey(ScientificKeypad.Templates[slot.Index], 18.5, slot.Group),
+        KeyGroup.Constant => MathKey(new ScientificKeyPair(ConstantKeys[slot.Label], ConstantKeys[slot.Label]), 26, slot.Group),
         KeyGroup.Digit => KeyButton(slot.Label, 32, slot.Group),
         KeyGroup.Arithmetic or KeyGroup.Equals => KeyButton(slot.Label, 28, slot.Group),
+        KeyGroup.Structure when slot.Label == "group" => MathKey(new ScientificKeyPair(ScientificKeypad.Group, ScientificKeypad.Group), 17, slot.Group),
         KeyGroup.Structure => KeyButton(slot.Label, slot.Label == "," ? 32 : 24, slot.Group),
-        _ => KeyButton(slot.Label, 18, slot.Group)
+        _ => KeyButton(slot.Label, 17, slot.Group)
     };
 
     private void PlaceKeys()
     {
+        PlaceCards();
         for (int i = 0; i < placedKeys.Count && i < layout.Keys.Count; i++)
         {
             var slot = layout.Keys[i]; var key = placedKeys[i].Key;
-            Place(key, slot.Bounds);
-            key.CornerRadius = new CornerRadius(KeyRadius(slot));
+            var cell = IsControl(slot.Group) ? ControlCell(slot.Bounds) : slot.Bounds;
+            Place(key, cell);
+            key.CornerRadius = new CornerRadius(KeyRadius(slot.Group, cell));
             placedKeys[i] = (slot, key);
         }
     }
 
-    private static double KeyRadius(KeySlot slot)
+    private static bool IsControl(KeyGroup group) => group is KeyGroup.Modifier or KeyGroup.Clear;
+
+    // The height of a control capsule in a row: about two thirds of the row, and never
+    // below a comfortable native size.
+    private double ControlHeight(double row) => Math.Max(1, Math.Min(row - 2 * KeyCapInset, Math.Max(row * .64, 30 / layout.Scale)));
+
+    // 2nd, ƒ, DEL and AC are capsules centred in their cells, level with the navigation pad.
+    private LayoutRect ControlCell(LayoutRect cell)
     {
-        double side = Math.Max(0, Math.Min(slot.Bounds.Width, slot.Bounds.Height) - 2 * KeyCapInset);
-        // Equals is a squarer seal in the corner among the rounded caps.
-        return slot.Group == KeyGroup.Equals ? Math.Clamp(side * .16, 4, 10) : Math.Clamp(side * .3, 5, 16);
+        double height = ControlHeight(cell.Height) + 2 * KeyCapInset;
+        return new LayoutRect(cell.X, cell.Y + (cell.Height - height) / 2, cell.Width, height);
     }
 
-    // Presence, not boxes, carries the hierarchy: digits and constants keep soft
-    // caps, operators and DEL/AC fainter ones, and functions, templates, brackets
-    // and the modifiers rest as glyphs whose caps appear under the pointer.
-    // Equals is the only saturated key; an armed 2nd is an accent wash.
+    // A control is a full capsule. Every other cap, shown under the pointer, and the
+    // equals key share the centre of their card's corner.
+    private static double KeyRadius(KeyGroup group, LayoutRect cell)
+    {
+        double side = Math.Max(0, Math.Min(cell.Width, cell.Height) - 2 * KeyCapInset);
+        return IsControl(group) ? side / 2 : Math.Min(CardRadius - KeyCapInset, side / 2);
+    }
+
+    // The cards carry the hierarchy, so a key rests as a glyph and takes a rounded cap
+    // only under the pointer. The controls are capsules: DEL and AC in orange, an armed
+    // 2nd in the accent. Equals is the only saturated key.
     private Brush KeyFill(KeyGroup group, string label) => group switch
     {
-        KeyGroup.Digit or KeyGroup.Constant => SystemBrush("controlColor"),
-        KeyGroup.Arithmetic or KeyGroup.Clear => SystemBrush("secondarySystemFillColor"),
         KeyGroup.Equals => SystemBrush("systemRedColor"),
-        _ when label == "2nd" && shifted => Wash("controlAccentColor", .22),
+        KeyGroup.Clear => Wash("systemOrangeColor", dark ? .2 : .16),
+        KeyGroup.Modifier => label == "2nd" && shifted ? Wash("controlAccentColor", .24) : ControlFill(),
         _ => TransparentBrush()
     };
+
+    // The quiet fill of a neutral control capsule.
+    private SolidColorBrush ControlFill() => Wash("labelColor", dark ? .09 : .07);
 
     private SolidColorBrush Wash(string name, double opacity)
     {
@@ -95,7 +118,7 @@ public sealed partial class MainView
 
     private void ConfigureKey(Button key, KeyGroup group, string label)
     {
-        key.Style = (Style)Application.Current.Resources["InstrumentKeyStyle"];
+        key.Style = NativeWindow.Style("InstrumentKeyStyle");
         key.Padding = new Thickness(0); key.Margin = new Thickness(0);
         key.Background = KeyFill(group, label);
     }
@@ -109,7 +132,8 @@ public sealed partial class MainView
         keyPairs[key] = pair;
         ConfigureKey(key, group, spec.Operation); key.Tag = spec.Operation;
         if (!shifted && pair.First != pair.Second) ToolTipService.SetToolTip(key, spec.Help + "\n2nd：" + pair.Second.Help);
-        var face = new FormulaView { IsHitTestVisible = false, FitToInk = true };
+        var face = new FormulaView { IsHitTestVisible = false, FitToInk = true, LabelFace = true };
+        if (group == KeyGroup.Constant) quietFaces.Add(face);
         key.Content = KeyFaceBox(key, face, size, MathInset, MathVerticalInset);
         mathKeys[key] = (spec, face, size);
         return key;
@@ -143,19 +167,20 @@ public sealed partial class MainView
         {
             "DEL" => "删除前一个字符或模板", "AC" => "清空当前算式", "=" => "计算  Return",
             "2nd" => shifted ? "返回第一功能" : "第二功能，仅作用于下一键", "ƒ" => "全部函数与常数",
-            "(-)" => "输入负号", "(" => "打开括号", ")" => "退出括号", "," => "分隔参数；双逗号换行", _ => label
+            "(" => "打开括号", ")" => "退出括号", "," => "分隔参数；双逗号换行", _ => label
         };
         var key = Button(label, () => Key(label == "DEL" ? "⌫" : label), help);
         ConfigureKey(key, group, label); key.Tag = label;
         // The separator keeps its baseline face wherever a posture places it.
         bool digit = group == KeyGroup.Digit || label == ",";
         string face = label == "2nd" && shifted ? "1st" : label;
-        double fontSize = label == "2nd" ? 18 : label == "ƒ" ? 24 : size;
-        TextBlock text = digit ? Text(face, fontSize) : new CenteredSymbol
+        double fontSize = label == "ƒ" ? 22 : size;
+        TextBlock text = digit ? Text(face, fontSize) : CenteredSymbol.Create();
+        if (!digit)
         {
-            Text = face, FontSize = fontSize, FontFamily = new FontFamily("Helvetica Neue"),
-            Foreground = SystemBrush("labelColor")
-        };
+            text.Text = face; text.FontSize = fontSize; text.FontFamily = new FontFamily(NativeWindow.InterfaceFont);
+            text.Foreground = SystemBrush("labelColor");
+        }
         if (digit) text.FontWeight = FontWeights.Light;
         else if (group is KeyGroup.Arithmetic or KeyGroup.Clear) text.FontWeight = FontWeights.Medium;
         key.Content = KeyFaceBox(key, text, fontSize, label == "2nd" ? 6 : 10, digit ? 4 : 6);
@@ -203,7 +228,7 @@ public sealed partial class MainView
                 var (width, height) = FaceArea(slot.Bounds.Width, slot.Bounds.Height, MathInset, MathVerticalInset);
                 foreach (var spec in new[] { keyPairs[key].First, keyPairs[key].Second })
                 {
-                    var ink = FormulaView.MeasureInk(spec.Latex, size);
+                    var ink = FormulaView.MeasureInk(spec.Latex, size, true);
                     if (ink.IsWord) shared = Math.Min(shared, size * Math.Min(1, Math.Min((width - 3) / ink.Width, (height - 3) / ink.Height) * .97));
                 }
             }
@@ -215,9 +240,12 @@ public sealed partial class MainView
     private void ShowFace(Button key, double size)
     {
         var (spec, face, _) = mathKeys[key];
+        bool word = FormulaView.MeasureInk(spec.Latex, 1, true).IsWord;
         // Rescaling a word in its box would move its baseline off the row's.
-        ((Viewbox)key.Content).Stretch = FormulaView.MeasureInk(spec.Latex, 1).IsWord ? Stretch.None : Stretch.Uniform;
-        RenderFace(face, spec, size);
+        ((Viewbox)key.Content).Stretch = word ? Stretch.None : Stretch.Uniform;
+        // A named function keeps the size of its name on either layer, with or without an exponent.
+        bool named = spec.Latex.Contains("operatorname", StringComparison.Ordinal);
+        RenderFace(face, spec, word || named ? size : size * StructureScale);
     }
 
     // Laying out a face is the expensive step; skip it unless the formula or a
@@ -226,6 +254,7 @@ public sealed partial class MainView
     {
         if (face.Latex == spec.Latex && renderedFaceSizes.TryGetValue(face, out double rendered) && Math.Abs(rendered - size) <= size * .005) return;
         renderedFaceSizes[face] = size;
-        face.SetFormula(spec.Latex, size, SystemColor("labelColor"), SystemColor("controlAccentColor"), SystemColor("secondaryLabelColor"));
+        face.SetFormula(spec.Latex, size, SystemColor(quietFaces.Contains(face) ? "secondaryLabelColor" : "labelColor"),
+            SystemColor("controlAccentColor"), SlotColor());
     }
 }

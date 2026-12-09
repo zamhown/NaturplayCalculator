@@ -349,7 +349,7 @@ public sealed class SurfaceLayoutTests
     {
         var labels = new List<string>
         {
-            "2nd", "ƒ", "DEL", "AC", "e", "π", "i", "(", ")", "(-)", "+", "−", "×", "÷", "=",
+            "2nd", "ƒ", "DEL", "AC", "e", "π", "i", "(", ")", "group", "+", "−", "×", "÷", "=",
             "7", "8", "9", "4", "5", "6", "1", "2", "3", ",", "0", "."
         };
         if (symbolic) labels.Add("x");

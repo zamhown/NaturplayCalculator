@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using NaturplayCalculator.Expressions;
 using NaturplayCalculator.History;
 using NaturplayCalculator.Model;
 
@@ -74,6 +75,8 @@ namespace NaturplayCalculator.Presentation
         public CalculatorWorkspace(CalculatorSession session = null)
         {
             Session = session ?? new CalculatorSession();
+            // A draft from an older session gets the pair that the keypad writes with every fraction.
+            Session.Draft = SourceCanonicalizer.Normalize(Session.Draft ?? "");
             if (string.IsNullOrWhiteSpace(Session.Draft) || Session.DraftPreviousAnswer == null)
                 Session.DraftPreviousAnswer = Session.Answer.Clone();
             // A saved live result can resume repetition after reopening. Older
@@ -179,13 +182,15 @@ namespace NaturplayCalculator.Presentation
         {
             if (record == null) throw new ArgumentNullException(nameof(record));
             var previousAnswer = record.PreviousAnswer ?? Session.Answer;
-            if (Session.Draft == record.Input && Session.Mode == record.Mode && Session.DraftMode == record.Mode
+            // The record keeps its text; the formula to edit gets the pair of every fraction.
+            string input = SourceCanonicalizer.Normalize(record.Input ?? "");
+            if (Session.Draft == input && Session.Mode == record.Mode && Session.DraftMode == record.Mode
                 && Session.DraftUseRadians == record.UseRadians && Session.DraftIsSolved == (record.Answer != null)
                 && SameValue(Session.DraftPreviousAnswer, previousAnswer) && SameValue(Session.DraftAnswer, record.Answer)
                 && Content == null && Error == null && !repeatWithLatestAnswer) return;
             RememberEdit();
             Cancel();
-            Session.Draft = record.Input;
+            Session.Draft = input;
             Session.Mode = Session.DraftMode = record.Mode;
             Session.DraftUseRadians = record.UseRadians;
             Session.DraftPreviousAnswer = previousAnswer.Clone();
@@ -318,6 +323,106 @@ namespace NaturplayCalculator.Presentation
 
             private static long ValueCharacters(CalculationValue value) => value == null ? 0
                 : (long)value.Code.Length + value.Conditions.Sum(condition => (long)condition.Length);
+        }
+
+        private CancellationTokenSource previewPending;
+        private string previewKey;
+        private Task<bool> previewWork;
+
+        /// <summary>Whether the value of the formula being written is calculated ahead of the equals key.</summary>
+        public bool PreviewEnabled { get; set; } = true;
+        /// <summary>The value of the formula being written, calculated ahead of the equals key. It is
+        /// never an answer: it enters neither the history, nor Ans, nor the saved session.</summary>
+        public CalculationValue Preview { get; private set; }
+        /// <summary>Raised when <see cref="Preview"/> has changed.</summary>
+        public event Action PreviewChanged;
+
+        /// <summary>Starts calculating the preview of the current formula, unless it is already
+        /// known or under way. The host calls this whenever it redraws the formula.</summary>
+        public void RequestPreview() { _ = PreviewAsync(); }
+
+        // Everything the previewed value depends on. Null when no preview is wanted.
+        private string PreviewKey()
+        {
+            string input = Session.Draft ?? "";
+            if (!PreviewEnabled || Session.DraftIsSolved || IsBusy || string.IsNullOrWhiteSpace(input) || !ExpressionPreview.IsMathCandidate(input)) return null;
+            return (int)Session.Mode + "|" + Session.DraftUseRadians + "|" + (Session.DraftPreviousAnswer ?? Session.Answer).Code + "|" + input;
+        }
+
+        /// <summary>Calculates the value of the formula being written on a worker thread. True when
+        /// a new value is available. Errors are not reported: an unfinished formula has no preview.</summary>
+        public Task<bool> PreviewAsync()
+        {
+            string key = PreviewKey();
+            // The value is known already, or the calculation that is under way will bring it.
+            if (key == previewKey) return previewWork ?? Task.FromResult(false);
+            return previewWork = CalculatePreviewAsync(key);
+        }
+
+        private async Task<bool> CalculatePreviewAsync(string key)
+        {
+            previewKey = key;
+            previewPending?.Cancel();
+            previewPending = null;
+            if (key == null) { SetPreview(null); return false; }
+            var source = new CancellationTokenSource();
+            previewPending = source;
+            string input = Session.Draft;
+            var options = new CalculationOptions
+            {
+                Mode = Session.Mode,
+                PreviousAnswer = (Session.DraftPreviousAnswer ?? Session.Answer).Clone(),
+                UseRadians = Session.DraftUseRadians
+            };
+            try
+            {
+                var work = Task.Run(() => new CalculationEngine().Evaluate(input, options, source.Token).Value, source.Token);
+                // A value that takes long must not leave the value of an earlier formula standing.
+                if (await Task.WhenAny(work, Task.Delay(300)) != work && previewPending == source) SetPreview(null);
+                var value = await work;
+                if (previewPending != source || PreviewKey() != key) return false;
+                SetPreview(Echoes(input, value) ? null : value);
+                return Preview != null;
+            }
+            catch (OperationCanceledException) { return false; }
+            catch (Exception)
+            {
+                if (previewPending == source) SetPreview(null);
+                return false;
+            }
+            finally
+            {
+                if (previewPending == source) { previewPending = null; previewWork = null; }
+                source.Dispose();
+            }
+        }
+
+        private void SetPreview(CalculationValue value)
+        {
+            if (Preview == null && value == null) return;
+            Preview = value;
+            PreviewChanged?.Invoke();
+        }
+
+        // A value that reads exactly as the formula does adds nothing to the page.
+        private static bool Echoes(string input, CalculationValue value)
+        {
+            string written = ExpressionPreview.ToTex(input);
+            return written != null && written.Replace(" ", "")
+                == new ExpressionTexFormatter().Format(value.Expression, true).Latex.Replace(" ", "");
+        }
+
+        /// <summary>Changes between numeric and symbolic calculation. An answer that was asked for
+        /// with the equals key is calculated again in the new mode; a formula that is still being
+        /// written only gets its preview in the new mode.</summary>
+        public Task<bool> ChangeModeAsync(CalculationMode mode)
+        {
+            if (Session.Mode == mode && Session.DraftMode == mode) return Task.FromResult(false);
+            bool solved = Session.DraftIsSolved;
+            SetMode(mode);
+            if (solved) return EvaluateAsync();
+            RequestPreview();
+            return Task.FromResult(false);
         }
 
         public async Task<bool> EvaluateAsync()

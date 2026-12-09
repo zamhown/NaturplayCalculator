@@ -18,7 +18,8 @@ try {
         if (-not $seen.Add($entry)) { throw "Duplicate package entry: $entry" }
         if ($entry -match '(^[/\\]|^[a-zA-Z]:|(^|[/\\])\.\.([/\\]|$))') { throw "Unsafe package entry: $entry" }
     }
-    foreach ($required in @('NaturplayCalculator.exe', 'Microsoft.UI.Xaml.dll', 'resources.pri', 'AppxManifest.xml')) {
+    # The formula faces ship with the app so Windows draws the same STIX Two as macOS.
+    foreach ($required in @('NaturplayCalculator.exe', 'Microsoft.UI.Xaml.dll', 'resources.pri', 'AppxManifest.xml', 'Assets/Fonts/STIXTwoMath-Regular.otf', 'Assets/Fonts/STIXTwoText-Italic.otf', 'Assets/Fonts/STIXTwoText-Bold.otf', 'Assets/Fonts/OFL.txt')) {
         if ($required -notin $entries) { throw "Package is missing $required." }
     }
     foreach ($forbidden in @('coreclr.dll', 'NaturplayCalculator.dll', 'Commands.xml')) {
@@ -28,6 +29,12 @@ try {
     try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
     if ($manifest.Package.Identity.ProcessorArchitecture -ne $Platform.ToLowerInvariant()) {
         throw "Package manifest architecture does not match $Platform."
+    }
+    # Handwriting ships its model and runtime where the runtime exists: not on 32-bit Windows.
+    $handwriting = @('Handwriting/encoder.onnx', 'Handwriting/decoder.onnx', 'Handwriting/tokenizer.json', 'onnxruntime.dll')
+    foreach ($file in $handwriting) {
+        if ($Platform -ne 'x86' -and $file -notin $entries) { throw "Package is missing $file." }
+        if ($Platform -eq 'x86' -and $file -in $entries) { throw "The 32-bit package must not carry $file." }
     }
     $family = $manifest.Package.Dependencies.TargetDeviceFamily
     if ($family.Name -ne 'Windows.Desktop' -or $family.MinVersion -ne '10.0.19041.0') {

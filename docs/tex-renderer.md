@@ -11,10 +11,10 @@
                                                │
                           绘图指令 + 点击区域 + 光标位置
                                │                       │
-                        TexFormulaView             TexSvgWriter
+                        FormulaView（宿主）         TexSvgWriter
 ```
 
-`MainPage.Formulas.cs` 是应用适配层：保存可复制的计算代码、设置颜色、连接原有输入位置。公式控件不认识 `ExpressionNode`、`CalculationValue`、`Settings` 或数值 / 符号模式。输入和结果均已移除原有的 512 字符纯文本回退阈值。
+两平台共用的 `MainView` 是应用适配层：保存可复制的计算代码、设置颜色、连接原有输入位置。公式控件不认识 `ExpressionNode`、`CalculationValue`、`Settings` 或数值 / 符号模式。输入和结果均已移除原有的 512 字符纯文本回退阈值。
 
 ## 传输协议
 
@@ -77,6 +77,8 @@
 这是数学 TeX 子集，不是完整的 TeX 文档系统。宏定义、任意扩展包、文件读写、网络、HTML、通用文档环境和自动换行没有实现；不支持的命令会带源码位置明确报错，不静默跳过。矩阵每行列数必须一致，`cases` 需要两列。上限为 32,768 个 UTF-16 代码单元、8,192 个语法节点、256 层解析嵌套和 32×32 矩阵。TeX 的分组与参数会为一个计算节点引入多层解析深度，因此渲染层的深度上限高于计算输入上限。
 
 ## 渲染和编辑 API
+
+> 旧 Windows 界面的 `Naturplay.Tex.WinUI`（`TexFormulaView`、`BlinkingCaret`、`WinUiFontMetrics`）及 `ExpressionInputBox`、`FormulaListItem` 已随该界面移除，本节提到它们的段落仅作历史记录。两端宿主现在都用 `NaturplayCalculator.Desktop/Controls/FormulaView.cs` 绘制：布局、补间、命中与 `FormulaPaint` 绘制指令共享，macOS 以 Skia 画布、Windows 以 XAML 矢量元素绘制同一组指令。
 
 ```csharp
 // 无 Windows / 计算器依赖。

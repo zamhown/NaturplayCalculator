@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using NaturplayCalculator.History;
+using NaturplayCalculator.Model;
 
 namespace NaturplayCalculator.Presentation
 {
@@ -10,14 +12,22 @@ namespace NaturplayCalculator.Presentation
     public sealed class FileSessionStore
     {
         private readonly string directory;
+        private readonly Func<CalculatorSession> legacy;
         private readonly SemaphoreSlim writes = new SemaphoreSlim(1, 1);
         private bool primaryWasValid;
         public bool RecoveredFromBackup { get; private set; }
         public bool HadReadError { get; private set; }
         public const string FileName = "calculator-session-v3.json";
         public const string BackupName = "calculator-session-v3.backup.json";
+        /// <summary>Older Windows releases kept their session under these names.</summary>
+        public static readonly IReadOnlyList<string> LegacyNames = new[] { "calculator-session-v2.json", "calculator-session-v2.backup.json" };
 
-        public FileSessionStore(string directory) => this.directory = directory;
+        /// <param name="legacy">A host's pre-file session, read only when no session file can be read.</param>
+        public FileSessionStore(string directory, Func<CalculatorSession> legacy = null)
+        {
+            this.directory = directory;
+            this.legacy = legacy;
+        }
 
         public async Task<CalculatorSession> LoadAsync()
         {
@@ -26,7 +36,8 @@ namespace NaturplayCalculator.Presentation
             if (session != null) return session;
             session = await ReadAsync(BackupName);
             RecoveredFromBackup = session != null;
-            return session ?? new CalculatorSession();
+            foreach (string name in LegacyNames) session = session ?? await ReadAsync(name);
+            return session ?? legacy?.Invoke() ?? new CalculatorSession();
         }
 
         private async Task<CalculatorSession> ReadAsync(string name)
@@ -39,7 +50,7 @@ namespace NaturplayCalculator.Presentation
                 string text = await File.ReadAllTextAsync(path);
                 return await Task.Run(() => SessionCodec.Read(text));
             }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is FormatException || ex is ArgumentException || ex is Newtonsoft.Json.JsonException || ex is InvalidCastException || ex is Model.MathException)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is FormatException || ex is ArgumentException || ex is Newtonsoft.Json.JsonException || ex is InvalidCastException || ex is MathException)
             {
                 HadReadError = true;
                 return null;

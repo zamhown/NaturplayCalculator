@@ -19,6 +19,8 @@
     <SelfContained>true</SelfContained>
     <DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <DefaultLanguage>en</DefaultLanguage>
     <AppxPackageSigningEnabled Condition="'$(AppxPackageSigningEnabled)' == ''">false</AppxPackageSigningEnabled>
@@ -28,12 +30,19 @@
     <GenerateAppxPackageOnBuild Condition="'$(Configuration)' == 'Release'">true</GenerateAppxPackageOnBuild>
   </PropertyGroup>
   <ItemGroup>
-    <Content Include="Assets\**\*.png;Svg\**\*.svg" />
+    <Content Include="Assets\**\*.png;Assets\Fonts\*.otf;Assets\Fonts\OFL.txt" />
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.6.5" />
-    <PackageReference Include="CommunityToolkit.WinUI.Controls.Sizers" Version="8.2.251219" />
-    <ProjectReference Include="..\NaturplayCalculator.Core\NaturplayCalculator.Core.csproj" />
     <ProjectReference Include="..\NaturplayCalculator.Presentation\NaturplayCalculator.Presentation.csproj" />
-    <ProjectReference Include="..\Naturplay.Tex.WinUI\Naturplay.Tex.WinUI.csproj" />
   </ItemGroup>
+  <!-- The calculator surface is the macOS host's own source, compiled here unchanged.
+       Only the platform boundary differs: Platforms/Desktop there, Platform here. -->
+  <ItemGroup Label="Calculator surface shared with the macOS host">
+    <Compile Include="..\NaturplayCalculator.Desktop\MainView*.cs" Link="Surface\%(Filename)%(Extension)" />
+    <Compile Include="..\NaturplayCalculator.Desktop\Controls\*.cs" Link="Surface\Controls\%(Filename)%(Extension)" />
+    <Page Include="..\NaturplayCalculator.Desktop\InstrumentStyles.xaml" Link="InstrumentStyles.xaml" />
+    <Page Include="..\NaturplayCalculator.Desktop\Controls\BrandMark.xaml" Link="Controls\BrandMark.xaml" />
+  </ItemGroup>
+  <!-- Handwriting is read on 64-bit processors only: ONNX Runtime has no 32-bit build. -->
+  <Import Project="..\Naturplay.Handwriting\build\Naturplay.Handwriting.Model.targets" Condition="'$(Platform)' != 'x86'" />
 </Project>

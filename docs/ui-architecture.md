@@ -1,39 +1,34 @@
 # XAML 与界面状态
 
-`ncalc/NaturplayCalculator/MainPage.xaml` 保留三种键盘布局、事件入口和页面视觉状态；`Styles/CalculatorControls.xaml` 集中维护配色、按键样式和必要的控件模板。`MainPage.Visuals.cs` 只负责通知样式绑定、选择视觉状态和汇总指针所在区域。
+Windows 与 macOS 编译同一份计算器界面源码，位于 `ncalc/NaturplayCalculator.Desktop`：`MainView*.cs`（纸面、键台、动效、纸带、菜单、公式编辑）、`Controls`（公式画布、图标、羽毛标记、居中符号、输入桥接）和 `InstrumentStyles.xaml`（键帽与按钮的交互状态）。Mac 项目直接包含这些文件；Windows 项目 `ncalc/NaturplayCalculator` 以链接方式编译它们，不复制、不改写。几何由可移植的 `SurfaceLayout` 计算，键表来自 `ScientificKeypad`，计算经由 `CalculatorWorkspace` 与 NaturplayMath。
 
-## 声明式状态
+## 平台边界
 
-- CalculatorThemeStates：深浅主题、容器颜色、前景色与系统控件主题。
-- OperatorStates：两套运算符键盘及 Shift 标记。
-- ResultViewStates：公式列表与文档树的显示。
-- DisplayToolsStates：显示区工具栏的显隐。
-- InputPreferenceStates：触摸优先布局的边框。
+界面只通过同名的静态边界访问系统，每个宿主各提供一份实现：macOS 在 `Platforms/Desktop`，Windows 在 `Platform`。
 
-页面状态不添加过渡动画。159 个计算按键通过 OneWay 的强类型 x:Bind 共享样式，避免逐个修改按钮。窗口尺寸计算、控件重排、输入法、公式编辑、历史和持久化仍由 C# 处理；这些操作不适合仅用 XAML 替代。
+| 边界 | macOS | Windows |
+| --- | --- | --- |
+| `NativeWindow` | AppKit 语义色、外观、跨 Space 置顶、窗口诊断 | `SystemPalette` 按主题、强调色与高对比度解析同名语义色；标题栏按钮配色、画中画置顶、文件选择器所有者、包内 LocalFolder |
+| `NativeKeyboard` | 本窗口的 AppKit 本地事件监听 | 本 UI 线程的键盘钩子：计算器键在 TextBox 之前消费，输入法与其他窗口的键保持原路径 |
+| `NativeEditMenu` | 原生“编辑”菜单的撤销／重做 | 无菜单栏，Ctrl+Z、Ctrl+Shift+Z、Ctrl+Y 由同一撤销记录处理 |
+| `MotionPreferences` | “减少动态效果” | “动画效果”设置 |
+| `InkMeter` | Skia 墨迹度量 | DirectWrite（Win2D）墨迹度量 |
+| `FormulaView` 画布 | Uno `SKCanvasElement` | XAML 矢量元素（TextBlock、Path、Rectangle），在 Viewbox 任意缩放下保持清晰 |
 
-Shift 的状态仅更新 Viewbox 内 shiftGlyph/shiftGlyph_1 的 Text，不替换按钮 Content，避免破坏缩放容器。两套布局的切换列至少 24 个布局单位，符号居中并只向下缩放，窄窗口也能完整显示。
+公式的布局、补间、命中和全部绘制决定（墨色、作用域淡化、空槽、方框占位符的整像素对齐、选区并集、光标）在共享的 `FormulaView.cs` 与可移植的 `FormulaPaint`／`FormulaInk` 中完成，两端只把同一组绘制指令画到各自的画布上。公式使用 STIX Two：Mac 取系统字体，Windows 使用包内 `Assets/Fonts` 的同版本字体（SIL OFL 1.1）。界面文字分别使用 Helvetica Neue 与 Segoe UI Variable（旧系统为 Segoe UI）。
 
-## 系统控件边界
+## 毛玻璃
 
-工具栏 Button 使用系统 DefaultButtonStyle，仅调整背景、边框和最小尺寸，保留原来的内容、事件和可用状态。toolgrid 内局部覆盖 ButtonBackgroundDisabled、ButtonBorderBrushDisabled 为透明，禁用按钮只显示减淡的图标，不画灰色底板。覆盖仅作用于工具栏。普通菜单、ScrollViewer、TreeView 和 ContentDialog 使用系统模板；Slider 只替换 Thumb 的绘制。页面主题向下继承，避免菜单按钮强制 Light、工具栏强制 Dark 和 Slider 主题反转。
+窗口整体使用系统材质：Mac 为 `NSVisualEffectView`，Windows 为 `SurfaceBackdrop`：基于 `DesktopAcrylicController` 的 Thin Acrylic（较低的着色与亮度不透明度），窗口失去焦点时仍保持磨砂，让桌面像 Mac 一样透出来。Windows 以普通透明度合成填充色、没有 AppKit 的 vibrancy，因此 `SystemPalette` 的键帽与悬停填充比 AppKit 高一档。整个界面按最终设备缩放栅格化（`NativeWindow.Rasterize`），避免 Viewbox 缩放后重采样发糊。毛玻璃只在纸面透出：工具栏与键盘站在不透明的仪表底板上（窗口色 92%），两者之间是一条发丝线。设置菜单的“系统毛玻璃”关闭后，两端都改用不透明的窗口色。关闭系统透明效果或进入高对比度时，Acrylic 回退为纯色。
 
-FormulaListItem 保留独立的悬停与结果预览高亮；ExpressionInputBox 保留公式位置映射、自然排版光标和隐藏 TextBox 的输入法支持。直接替换为标准列表选择或普通 TextBox 会改变编辑行为。GridSplitter 的薄分隔线及橙色拖动反馈也暂时保留。普通说明弹窗以后可使用 ContentDialog 的标准按钮区，但需同时迁移关闭回调和弹窗队列。
+## 键盘
 
-## Slider 偏心
+键盘是少数几个大形状，而不是几十个各自带边的按钮：`SurfaceLayout.Cards` 给出函数、数字、运算的圆角卡片（竖屏三张、横屏四张、窄长两张），宿主按三档色调填充；卡片里的键平时只有字形，指针经过时浮出与卡片同心的圆角键帽，等号是唯一的饱和色键。2nd、ƒ、DEL、AC 与方向键组是同一高度的胶囊，站在卡片之外。键面上的单词（`FormulaInk.IsLabelText`）用界面无衬线字体书写，数学结构与符号保留 STIX。设计沿革与取舍见 [macOS 文档的“分区卡片”](macos.md)。
 
-原生模板使用 Border 包围独立布局的 Ellipse，内圆有悬停缩放动画；页面还会通过 Viewbox 对整体进行缩放。WinUI 上游有[内圆向右下偏移的同类问题 #7737](https://github.com/microsoft/microsoft-ui-xaml/issues/7737)。
+## 平台差异
 
-CenteredSlider 继承系统 Slider，在 OnApplyTemplate 中只为 HorizontalThumb、VerticalThumb 指定 CenteredSliderThumbTemplate。轨道、范围、命中、键盘、拖动、工具提示和主题色仍由系统控件处理。模板在同一个 22×22 Canvas 中用两个 Path/EllipseGeometry 绘制圆，共用 (11,11) 中心；内圆缩放也绕 (11,11)，并关闭这几层的布局取整。没有增加针对特定 DPI 的位移。尺寸和各状态缩放比例保留原生值；动画使用对应的系统快/普通时长。
-
-升级 Windows App SDK 时，应检查原生 HorizontalThumb、VerticalThumb 模板部件名及尺寸，并重新验收普通、悬停、按下、禁用及深浅主题。多显示器 DPI 仍需实机覆盖。
-
-## 触屏与底栏
-
-仅鼠标 PointerEntered/PointerExited 驱动自动显隐；触摸抬手不再关闭底栏。显示区右下角的固定折叠按钮支持鼠标、触屏和键盘，手动展开/收起优先于自动悬停，持续到用户再次切换或重新打开页面。切换到触屏时，已由鼠标展开的底栏保持打开，避免正在点击的控件消失。
-
-折叠按钮不属于会隐藏的 toolgrid，也不触发公式定位；隐藏时 toolgrid 使用 Collapsed，不能通过 Tab 进入不可见按钮。工具栏内的键盘焦点保持底栏可见。Presentation/Input/DisplayToolsState 保存与 WinUI 无关的状态，回归覆盖连续触摸、混合输入、手动覆盖、焦点和卸载清理。
+只保留系统约定决定的差异：Windows 的标题栏按钮在右侧，图钉位于其左侧并排除拖动命中；快捷键显示为 Ctrl／Alt／Shift（`ShortcutText`）；置顶在 Windows 上是画中画（`CompactOverlayPresenter`），取消后恢复普通窗口；Mac 保持跨 Space 置顶。Windows 继续支持单实例与 `ncalc:` 链接激活，表达式经 `MainView.OpenExpression` 计算。界面文字两端均为中文，计算错误使用共享的 `CalculatorMessages`。
 
 ## 验证
 
-可移植 UiMarkupTests 检查按键事件、实时样式绑定、配色和视觉状态目标。它们不能验证 WinUI 的运行时资源查找、键盘焦点、指针命中及实际渲染；这些仍需运行 Debug 应用验收。重构前后对照应特别覆盖主题切换、Shift、工具栏显隐、三种布局及触摸优先模式。
+`FormulaPaintTests`、`SystemPaletteTests`、`ShortcutTextTests`、`CalculatorMessagesTests`、`LegacySessionSourceTests`、`SurfaceLayoutTests` 与 `KeyCardLayoutTests` 等可移植测试覆盖共享的绘制、配色、布局、卡片与会话来源规则。它们不能验证真实材质、字体光栅化、指针悬停或输入法候选窗，这些仍需在两个系统的实际窗口中检查。

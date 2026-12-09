@@ -45,6 +45,14 @@ public sealed record FormulaFrame(double Width, double Height, IReadOnlyList<For
             c.Bounds, c.OriginX, c.Baseline, c.Thickness, c.Points, Span: c.Span));
         return new FormulaFrame(layout.Width, layout.Height, slots.Concat(drawing).ToArray());
     }
+
+    /// <summary>The same frame seen from a layout that is scaled and then moved against this one.</summary>
+    public FormulaFrame Transform(double scale, double moveX, double moveY) => new(Width * scale, Height * scale, Drawing.Select(d => d with
+    {
+        FontSize = d.FontSize * scale, Thickness = d.Thickness * scale, OriginX = d.OriginX * scale + moveX, Baseline = d.Baseline * scale + moveY,
+        Bounds = new TexRect(d.Bounds.X * scale + moveX, d.Bounds.Y * scale + moveY, d.Bounds.Width * scale, d.Bounds.Height * scale),
+        Points = d.Points.Select(p => new TexPoint(p.X * scale + moveX, p.Y * scale + moveY)).ToArray()
+    }).ToArray());
 }
 
 /// <summary>Order-preserving glyph correspondence and a short ease-out tween, independent of the UI clock.</summary>
@@ -55,6 +63,18 @@ public sealed class FormulaTransition
     private readonly FormulaFrame target;
     private readonly (FormulaDrawing From, FormulaDrawing To)[] pairs;
     public bool CanAnimate { get; }
+    /// <summary>How long this transition takes.</summary>
+    public double Duration { get; } = DurationMilliseconds;
+    /// <summary>What each drawing changes from and to.</summary>
+    public IReadOnlyList<(FormulaDrawing From, FormulaDrawing To)> Pairs => pairs;
+
+    /// <summary>A transition between drawings paired by the caller, such as strokes of the
+    /// pen that turn into printed symbols.</summary>
+    public FormulaTransition(FormulaFrame target, (FormulaDrawing From, FormulaDrawing To)[] pairs, double duration)
+    {
+        this.target = target; this.pairs = pairs; Duration = duration;
+        CanAnimate = pairs.Length <= 2 * MaximumDrawingCount;
+    }
 
     public FormulaTransition(FormulaFrame source, FormulaFrame target, bool preserveVerticalCenter = false)
     {

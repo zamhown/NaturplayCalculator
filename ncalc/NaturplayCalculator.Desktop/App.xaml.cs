@@ -14,7 +14,7 @@ public partial class App : Application
     {
         UnhandledException += (_, e) =>
         {
-            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Logs", "Naturplay Calculator");
+            string folder = NativeWindow.LogDirectory;
             try
             {
                 Directory.CreateDirectory(folder);
@@ -34,7 +34,7 @@ public partial class App : Application
         };
         // AppWindow uses physical pixels; presenter minimums use logical points.
         // Size the native window before attaching the first XAML layout.
-        double scale = MacWindowIntegration.DisplayScale;
+        double scale = NativeWindow.DisplayScale;
         window.AppWindow.Resize(new SizeInt32((int)(500 * scale), (int)(748 * scale)));
         if (window.AppWindow.Presenter is OverlappedPresenter presenter)
         {
@@ -53,17 +53,17 @@ public partial class App : Application
             view.PrepareToClose();
             saved = await view.SaveAsync();
             closing = false;
-            if (saved) { MacWindowIntegration.SetAlwaysOnTop(false); window.Close(); }
+            if (saved) { NativeWindow.SetAlwaysOnTop(false); window.Close(); }
         };
         window.Activate();
-        MacWindowIntegration.Activate();
+        NativeWindow.Activate();
         view.DispatcherQueue.TryEnqueue(() =>
         {
-            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Logs", "Naturplay Calculator");
+            string folder = NativeWindow.LogDirectory;
             try
             {
                 Directory.CreateDirectory(folder);
-                File.WriteAllText(Path.Combine(folder, "window.log"), $"Scale={view.XamlRoot?.RasterizationScale}; Size={window.Bounds}; {MacWindowIntegration.DescribeBackdrop()}; {MacWindowIntegration.DescribeWindowBehavior()}\n");
+                File.WriteAllText(Path.Combine(folder, "window.log"), $"Scale={view.XamlRoot?.RasterizationScale}; Size={window.Bounds}; {NativeWindow.DescribeBackdrop()}; {NativeWindow.DescribeWindowBehavior()}\n");
             }
             catch (Exception failure) when (failure is IOException || failure is UnauthorizedAccessException) { }
         });

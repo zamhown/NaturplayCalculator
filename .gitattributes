@@ -18,5 +18,7 @@
 *.png binary
 *.ico binary
 *.ai binary
+*.otf binary
 *.pfx binary
-*.msix binary
+*.msix binary*.gz binary
+ncalc/Naturplay.Handwriting/Model/*.onnx.* binary

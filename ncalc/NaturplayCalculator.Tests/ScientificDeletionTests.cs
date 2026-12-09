@@ -121,4 +121,78 @@ public sealed class ScientificDeletionTests
         Assert.Equal(source.Remove(hole - 1, 1), ScientificDeletion.Delete(source, hole).Text);
         Assert.Equal(source.Remove(hole, 1), ScientificDeletion.Delete(source, hole, backward: false).Text);
     }
+
+    // An emptied slot removes its fraction or root together with the pair of the fraction
+    // itself. What the other slot holds remains, in parentheses only where grouping needs them.
+    [Theory]
+    [InlineData("(()/())", 2, "")]
+    [InlineData("(()/())", 5, "")]
+    [InlineData("2+(()/())", 4, "2+")]
+    [InlineData("(()/(3))", 2, "3")]
+    [InlineData("((7)/())", 6, "7")]
+    [InlineData("((1+2)/())", 8, "1+2")]
+    [InlineData("3*((1+2)/())", 10, "3*(1+2)")]
+    [InlineData("3*((1+2)/())+", 10, "3*(1+2)+")]
+    [InlineData("2+((1)/())+", 8, "2+1+")]
+    [InlineData("() yroot ()", 1, "")]
+    [InlineData("() yroot (3)", 1, "3")]
+    [InlineData("(1+2) yroot ()", 13, "1+2")]
+    public void AnEmptiedSlotRemovesItsStructureAndKeepsTheOtherSlotsContent(string source, int caret, string expected)
+    {
+        Assert.Equal(expected, ScientificDeletion.Delete(source, caret).Text);
+    }
+
+    [Theory]
+    [InlineData("2^()", 3, "2")]
+    [InlineData("^()", 2, "")]
+    [InlineData("(1+2)^()", 7, "(1+2)")]
+    [InlineData("sqrt()", 5, "")]
+    [InlineData("2*()", 3, "2*")]
+    public void AnEmptyExponentArgumentOrGroupIsRemovedAlone(string source, int caret, string expected)
+    {
+        Assert.Equal(expected, ScientificDeletion.Delete(source, caret).Text);
+    }
+
+    // From outside, an empty fraction is one unit: its own pair is not a character to delete.
+    [Theory]
+    [InlineData("(()/())", 7, true, "")]
+    [InlineData("(()/())", 0, false, "")]
+    [InlineData("2+((1)/())", 10, true, "2+1")]
+    public void AnEmptyStructureIsRemovedFromItsOutsideEdge(string source, int caret, bool backward, string expected)
+    {
+        Assert.Equal(expected, ScientificDeletion.Delete(source, caret, 0, backward).Text);
+    }
+
+    // x² is one key: the last token of an exponent written without a delimiter goes with
+    // its caret, so no caret is left waiting for an exponent.
+    [Theory]
+    [InlineData("3^2", 3, true, "3")]
+    [InlineData("x^T", 3, true, "x")]
+    [InlineData("3^2+1", 3, true, "3+1")]
+    [InlineData("e^x", 3, true, "e")]
+    [InlineData("3^2", 2, false, "3")]
+    // An exponent of more than one token loses one token at a time.
+    [InlineData("3^12", 4, true, "3^1")]
+    [InlineData("3^12", 3, true, "3^2")]
+    // What follows the exponent is a factor of its own and must not become the exponent.
+    [InlineData("2^2((3)/(4))", 3, true, "2((3)/(4))")]
+    public void TheLastTokenOfABareExponentGoesWithItsCaret(string source, int caret, bool backward, string expected)
+    {
+        Assert.Equal(expected, ScientificDeletion.Delete(source, caret, 0, backward).Text);
+    }
+
+    // A percentage is its value with a sign after it: deleting at the sign removes the sign,
+    // together with the pair the percentage carries.
+    [Theory]
+    [InlineData("(50/100)", 8, true, "50", 2)]
+    [InlineData("2+(5/100)", 9, true, "2+5", 3)]
+    [InlineData("((1+2)/100)", 11, true, "(1+2)", 5)]
+    [InlineData("(50/100)*3", 8, true, "50*3", 2)]
+    [InlineData("(50/100)", 0, false, "50", 0)]
+    public void DeletingAtAPercentageRemovesItsSign(string source, int caret, bool backward, string expected, int after)
+    {
+        var edit = ScientificDeletion.Delete(source, caret, 0, backward);
+        Assert.Equal(expected, edit.Text);
+        Assert.Equal(after, edit.Caret);
+    }
 }

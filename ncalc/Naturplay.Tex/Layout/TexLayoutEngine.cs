@@ -89,16 +89,20 @@ namespace Naturplay.Tex
                     string glyphText = node.Text == "-" ? "−" : node.Text;
                     if (glyphText == "□")
                     {
-                        // An operand placeholder is outlined like the ink box of a digit, so a
+                        // An operand placeholder is a cell the size of a digit's ink box, so a
                         // template reads as a character cell rather than a wide em-square.
                         var digit = metrics.Measure("0", glyphSize, TexFont.Roman);
                         double stroke = glyphSize * 0.05, half = stroke / 2;
-                        double cellLeft = digit.InkLeft + half, cellRight = digit.InkRight - half, cellTop = half - digit.Ascent, cellBottom = -half;
-                        // The box stands exactly on the baseline, and a small right bearing keeps
-                        // a superscript or neighbouring box clear of it once both meet the pixel grid.
-                        box.Width = digit.Width + glyphSize * 0.12; box.Ascent = digit.Ascent; box.Descent = 0;
+                        double cellWidth = digit.InkRight - digit.InkLeft, cellHeight = digit.Ascent;
+                        // The cell is centred on the math axis, like the fences, bars and operators
+                        // around it, and in its own advance: inside ( ) or | | it stands in the
+                        // middle. Equal bearings keep a superscript or neighbouring cell clear.
+                        double cellAxis = glyphSize * 0.25, cellBearing = glyphSize * 0.08;
+                        double cellLeft = cellBearing + half, cellRight = cellBearing + cellWidth - half;
+                        double cellTop = half - cellAxis - cellHeight / 2, cellBottom = cellHeight / 2 - cellAxis - half;
+                        box.Width = cellWidth + 2 * cellBearing; box.Ascent = cellAxis + cellHeight / 2; box.Descent = Math.Max(0, cellHeight / 2 - cellAxis);
                         box.Drawing.Add(new TexDrawCommand { Kind = TexDrawKind.Polyline, Text = glyphText, Font = TexFont.Roman, FontSize = glyphSize, Thickness = stroke,
-                            Bounds = new TexRect(digit.InkLeft, -digit.Ascent, digit.InkRight - digit.InkLeft, digit.Ascent),
+                            Bounds = new TexRect(cellBearing, -cellAxis - cellHeight / 2, cellWidth, cellHeight),
                             Points = new[] { new TexPoint(cellLeft, cellTop), new TexPoint(cellRight, cellTop), new TexPoint(cellRight, cellBottom),
                                 new TexPoint(cellLeft, cellBottom), new TexPoint(cellLeft, cellTop) } });
                         break;

@@ -52,7 +52,7 @@ namespace NaturplayCalculator.Tests
             Assert.Equal(g.Bounds.Bottom, layout.Height, 6);
         }
         [Fact]
-        public void SquarePlaceholderIsOutlinedLikeTheInkBoxOfADigit()
+        public void SquarePlaceholderIsACellTheSizeOfADigitCentredOnTheMathAxis()
         {
             var engine = new TexLayoutEngine(new InkMetrics());
             var number = engine.Render("0", 24);
@@ -63,13 +63,16 @@ namespace NaturplayCalculator.Tests
             Assert.Equal(TexDrawKind.Polyline, box.Kind);
             Assert.Equal(5, box.Points.Count);
             Assert.Equal(box.Points[0].X, box.Points[4].X, 6); Assert.Equal(box.Points[0].Y, box.Points[4].Y, 6);
-            // The stroke's outer edge is the digit's ink box: narrower than tall, standing on the baseline.
+            // The cell has the size of the digit's ink box: narrower than tall.
             double left = box.Points.Min(p => p.X) - box.Thickness / 2, right = box.Points.Max(p => p.X) + box.Thickness / 2;
             double top = box.Points.Min(p => p.Y) - box.Thickness / 2, bottom = box.Points.Max(p => p.Y) + box.Thickness / 2;
-            Assert.Equal(digit.Bounds.X, left, 6); Assert.Equal(digit.Bounds.Right, right, 6);
-            Assert.Equal(digit.Bounds.Y, top, 6); Assert.Equal(digit.Baseline, bottom, 6);
+            Assert.Equal(digit.Bounds.Width, right - left, 6);
+            Assert.Equal(digit.Bounds.Height, bottom - top, 6);
             Assert.True(right - left < bottom - top);
-            Assert.Equal(digit.Baseline, box.Baseline, 6);
+            // It is centred on the math axis, like the fences and bars drawn around it,
+            // and in its own advance: inside ( ) or | | it stands in the middle.
+            Assert.Equal(box.Baseline - 24 * .25, (top + bottom) / 2, 6);
+            Assert.Equal(layout.Width / 2, (left + right) / 2, 6);
         }
         [Fact]
         public void PlaceholderSuperscriptStandsClearOfItsBase()

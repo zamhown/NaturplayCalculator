@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using NaturplayCalculator.Desktop.Controls;
+using NaturplayCalculator.Expressions;
 using NaturplayCalculator.Input;
 using NaturplayCalculator.Presentation;
 using Windows.ApplicationModel.DataTransfer;
@@ -71,6 +72,9 @@ public sealed partial class MainView
         formulaStage.SizeChanged += (_, _) => PositionInputBridge();
         formulaScroll!.ViewChanged += (_, _) => PositionInputBridge();
         formulaStage.ContextFlyout = FormulaNavigationMenu();
+        // The stage was built anew: the sheet for handwriting lies on the new one.
+        inkSheet = null;
+        if (handwriting) ShowInkSheet();
     }
 
     private TextBox CreateInputBridge(string name)
@@ -147,7 +151,7 @@ public sealed partial class MainView
 
     private void OnFormulaPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (dialogOpen || composing || !e.GetCurrentPoint(formulaStage).Properties.IsLeftButtonPressed) return;
+        if (handwriting || dialogOpen || composing || !e.GetCurrentPoint(formulaStage).Properties.IsLeftButtonPressed) return;
         for (var element = e.OriginalSource as DependencyObject; element != null && element != formulaStage; element = VisualTreeHelper.GetParent(element))
             if (element is ScrollBar or ButtonBase) return;
         if (inputFormula == null || caretMap == null)
@@ -227,10 +231,26 @@ public sealed partial class MainView
         else { ActiveInput.SelectAll(); ActiveInput.Focus(FocusState.Programmatic); }
     }
 
-    private void CopyFormulaSelection()
+    // The clipboard carries the formula as standard TeX, exactly as the page shows it. The
+    // text the calculator stores is its own business and does not leave the editor.
+    private string? SelectedFormulaText()
     {
         var field = ActiveInput;
-        if (field.SelectionLength > 0) SetClipboard(field.Text.Substring(field.SelectionStart, field.SelectionLength));
+        if (field.SelectionLength == 0) return null;
+        string selected = field.Text.Substring(field.SelectionStart, field.SelectionLength);
+        return IsLiteralTypingContext(field.Text, field.SelectionStart) ? selected : ExpressionPreview.ToTex(selected) ?? selected;
+    }
+
+    private void CopyFormulaSelection()
+    {
+        if (SelectedFormulaText() is { } text) SetClipboard(text);
+    }
+
+    private void CutFormulaSelection()
+    {
+        if (ActiveInput.SelectionLength == 0) return;
+        CopyFormulaSelection();
+        DeleteScientific(true);
     }
 
     private async Task PasteFormulaAsync()
@@ -242,6 +262,18 @@ public sealed partial class MainView
             string text = await data.GetTextAsync();
             var field = ActiveInput;
             int start = field.SelectionStart;
+            if (!IsLiteralTypingContext(field.Text, start))
+            {
+                // TeX is read back into the formula it shows; anything unreadable is refused
+                // rather than typed in as text. A complete plain formula from elsewhere gets
+                // the pair that the keypad writes with every fraction.
+                if (TexSourceReader.LooksLikeTex(text))
+                {
+                    if (!TexSourceReader.TryRead(text, out string read)) { notification = "剪贴板里的内容不是可识别的公式"; UpdateStatus(); return; }
+                    text = read;
+                }
+                else if (field.Text.Length == field.SelectionLength) text = SourceCanonicalizer.Normalize(text);
+            }
             string replacement = field.Text.Remove(start, field.SelectionLength).Insert(start, text);
             if (formulaEdit != null) ApplyEdit(formulaEdit.ReplaceBuffer(replacement, start + text.Length));
             else ApplyEdit(InputEditor.Insert(replacement, start + text.Length, 0, ""));
@@ -276,7 +308,9 @@ public sealed partial class MainView
             if (await dialog.ShowAsync() == ContentDialogResult.Primary)
             {
                 formulaEdit = null;
-                ApplyEdit(InputEditor.Insert(editor.Text, editor.SelectionStart, 0, ""), focus: false);
+                // Text written by hand gets the pair that the keypad writes with every fraction.
+                string text = SourceCanonicalizer.Normalize(editor.Text);
+                ApplyEdit(InputEditor.Insert(text, text == editor.Text ? editor.SelectionStart : text.Length, 0, ""), focus: false);
             }
         }
         finally

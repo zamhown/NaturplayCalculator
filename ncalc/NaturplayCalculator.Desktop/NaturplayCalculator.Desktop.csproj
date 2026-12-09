@@ -20,4 +20,6 @@
     <UnoIcon Include="Assets/icon.png" />
     <ProjectReference Include="../NaturplayCalculator.Presentation/NaturplayCalculator.Presentation.csproj" />
   </ItemGroup>
+  <!-- Handwriting is read on Apple silicon only: ONNX Runtime has no build for Intel Macs. -->
+  <Import Project="../Naturplay.Handwriting/build/Naturplay.Handwriting.Model.targets" Condition="'$(RuntimeIdentifier)' != 'osx-x64'" />
 </Project>
