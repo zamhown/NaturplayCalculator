@@ -29,6 +29,7 @@ public sealed partial class MainView
             if (replay.Move(workspace, direction == VirtualKey.Up ? -1 : 1))
             {
                 var savedEditor = workspace.EditorState;
+                sheetPlacement = null;
                 SyncInput(); Refresh(); QueueSave();
                 if (!RestoreEditorPosition(savedEditor)) input.Focus(FocusState.Programmatic);
             }

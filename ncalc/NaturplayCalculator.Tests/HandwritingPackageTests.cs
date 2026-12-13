@@ -189,6 +189,22 @@ public sealed class LatexGrammarTests
     }
 }
 
+public sealed class HandwritingRuntimeTests
+{
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "getenv")]
+    private static extern IntPtr NativeVariable(string name);
+
+    [Fact]
+    public void TheRuntimeIsToldNotToReportBeforeItIsLoaded()
+    {
+        string nowhere = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Assert.False(HandwritingRecognizer.IsSupported(new HandwritingModel(nowhere)));
+        string told = OperatingSystem.IsWindows() ? Environment.GetEnvironmentVariable("ORT_DISABLE_TELEMETRY")
+            : System.Runtime.InteropServices.Marshal.PtrToStringUTF8(NativeVariable("ORT_DISABLE_TELEMETRY"));
+        Assert.Equal("1", told);
+    }
+}
+
 /// <summary>A test that reads handwriting with the real model. It is skipped where the model
 /// cannot run: on a processor the runtime has no build for.</summary>
 public sealed class ModelFactAttribute : FactAttribute

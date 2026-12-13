@@ -29,6 +29,40 @@ public static class HandwritingPlacement
         return right < left ? new InkBounds(0, 0, layout.Width, layout.Height) : new InkBounds(left, top, right, bottom);
     }
 
+    /// <summary>Where a formula from the keys begins on the screen, and how: so far from the
+    /// left edge of the paper that shows, at this part of its height, in a type this much
+    /// larger than the base size. On a tall paper the formula stands no further above the
+    /// foot than so many times its type, next to the strip that holds its result. The baseline
+    /// lies under that line by this part of the type: the middle of a digit is on the line.</summary>
+    public const double HomeLeft = 24, HomeHeight = .45, HomeScale = 1.3, HomeDepth = 4, HomeBaseline = .28;
+
+    /// <summary>The height on the sheet at which a formula from the keys stands.</summary>
+    /// <param name="size">The base size of the type.</param>
+    /// <param name="height">The height of the paper that shows while a formula is written.</param>
+    /// <param name="top">The height of what lies over the top of the paper.</param>
+    public static double HomeLine(double size, double height, double top) =>
+        Math.Max(top + (height - top) * HomeHeight, height - HomeDepth * size * HomeScale);
+
+    /// <summary>Sets a formula that was not written by hand: at the left of the paper that
+    /// shows, wherever the view is, and always in the same type and on the same baseline, so
+    /// that one formula after another stands on one line whatever it holds. A long formula
+    /// is not set smaller for its length: showing it is the part of the view.</summary>
+    /// <param name="layout">The formula laid out in the type it is set in, <paramref name="size"/> times <see cref="HomeScale"/>.</param>
+    /// <param name="size">The base size of the type.</param>
+    public static FormulaPlacement Home(TexRenderResult layout, double size, SheetView view, double height, double top)
+    {
+        double type = size * HomeScale;
+        double x = (HomeLeft - view.X) / view.Scale, baseline = (HomeLine(size, height, top) - view.Y) / view.Scale + HomeBaseline * type;
+        return new FormulaPlacement(type, x - InkBox(layout).Left, baseline - layout.Baseline);
+    }
+
+    /// <summary>The place of a formula after it was typed into: its left end and its baseline
+    /// stay where they were, so that what stood there does not move as a fraction is added.</summary>
+    /// <param name="before">The formula as it stood, laid out in the type of the placement.</param>
+    /// <param name="after">The formula as it is now, in the same type.</param>
+    public static FormulaPlacement Keep(FormulaPlacement placement, TexRenderResult before, TexRenderResult after) =>
+        placement with { Y = placement.Y + before.Baseline - after.Baseline };
+
     /// <summary>Sets the formula where it was written and as large as it was written, so that
     /// the hand can go on beside it: its height is that of the writing, within limits, and
     /// no larger than fits the room it is given. It is not moved into that room: the paper

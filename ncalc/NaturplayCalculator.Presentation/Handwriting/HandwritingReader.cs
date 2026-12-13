@@ -31,6 +31,7 @@ public sealed record HandwritingReading(bool Success, string Source, bool Evalua
 {
     /// <summary>The other formulas the page may be, for the writer to pick from, likeliest first.</summary>
     public IReadOnlyList<string> Alternatives { get; init; } = Array.Empty<string>();
+    public bool Unwritable { get; init; }
 }
 
 /// <summary>Reads what was written by hand, together with the formula already on the page,
@@ -61,6 +62,8 @@ public static class HandwritingReader
         var kept = glyphs.Where(glyph => !erased.Contains(glyph)).ToList();
         if (ink.Count == 0 && kept.Count == 0 && alsoWritten == null)
             return new HandwritingReading(true, "", false, ink, erased.ToList(), null);
+        if (layout != null && erased.Count == 0 && !CanWrite(layout.Document.Source, page.Letters))
+            return new HandwritingReading(false, "", false, ink, erased.ToList(), null) { Unwritable = true };
 
         var picture = new InkPicture();
         if (layout != null)
@@ -73,7 +76,8 @@ public static class HandwritingReader
         foreach (var stroke in ink) picture.Add(stroke);
         alsoWritten?.Invoke(picture);
 
-        string printed = string.Concat(kept.Select(glyph => glyph.Text));
+        var symbols = kept.Select(glyph => glyph.Text).ToList();
+        string printed = string.Concat(symbols);
         // A sign is only read where some mark could be it, or where it stands in print.
         string forbidden = string.Concat(InkEvidence.Unwritten(picture).Where(sign =>
             !printed.Contains(sign) && !(sign == '|' && printed.Contains('∣')) && !(sign == '/' && printed.Contains('∕'))));
@@ -88,7 +92,7 @@ public static class HandwritingReader
             Accept = latex =>
             {
                 if (read.ContainsKey(latex)) return true;
-                if (!TryInterpret(latex, printed, out string source, out bool equals)) return false;
+                if (!TryInterpret(latex, symbols, out string source, out bool equals)) return false;
                 read[latex] = (source, equals);
                 return true;
             }
@@ -104,10 +108,26 @@ public static class HandwritingReader
         return new HandwritingReading(true, best.Source, best.Evaluate, ink, erased.ToList(), recognition) { Alternatives = others };
     }
 
+    public static bool CanWrite(string latex, string letters)
+    {
+        const string name = @"\operatorname{";
+        string text = latex.Replace(@"\phantom{0}", @"\square ");
+        for (int at; (at = text.IndexOf(name, StringComparison.Ordinal)) >= 0;)
+        {
+            int end = text.IndexOf('}', at);
+            if (end < 0) return false;
+            text = text[..at] + @"\" + text[(at + name.Length)..end] + " " + text[(end + 1)..];
+        }
+        return LatexGrammar.Start(letters).TryAppend(text, out var written) && written.CanEnd;
+    }
+
+    public static bool TryInterpret(string latex, string printed, out string source, out bool evaluate) =>
+        TryInterpret(latex, printed.Select(symbol => symbol.ToString()).ToList(), out source, out evaluate);
+
     /// <summary>Turns the LaTeX the model wrote into the formula the calculator stores.
     /// False when the calculator cannot read it, or when a symbol that was printed on the
     /// page and left alone is missing from it: reading must not change what was not touched.</summary>
-    public static bool TryInterpret(string latex, string printed, out string source, out bool evaluate)
+    public static bool TryInterpret(string latex, IReadOnlyList<string> printed, out string source, out bool evaluate)
     {
         source = ""; evaluate = false;
         latex = latex.Trim();
@@ -126,9 +146,9 @@ public static class HandwritingReader
         try
         {
             var formula = ExpressionPreview.Create(source, true).Formula;
-            string shown = string.Concat(new TexLayoutEngine().Render(formula.Latex).Commands.Where(c => c.Kind == TexDrawKind.Glyph).Select(c => c.Text));
+            var shown = new TexLayoutEngine().Render(formula.Latex).Commands.Where(c => c.Kind == TexDrawKind.Glyph).Select(c => c.Text).ToList();
             int at = 0;
-            foreach (char symbol in printed)
+            foreach (string symbol in printed)
             {
                 at = shown.IndexOf(symbol, at) + 1;
                 if (at == 0) return false;

@@ -32,6 +32,8 @@ internal static class NativeWindow
     private const long FullScreenAllowsTiling = 1L << 11, FullScreenDisallowsTiling = 1L << 12;
     private const long Primary = 1L << 16, Auxiliary = 1L << 17, CanJoinAllApplications = 1L << 18;
     private const int FloatingWindowLevelKey = 5;
+    private const long ScrollWheelEvent = 22;
+    private const double LineOfScrolling = 10;
     private const long Miniaturizable = 1L << 2;
     private const int AccessoryActivationPolicy = 1;
     private static nint pinnedWindow, originalLevel, originalCollectionBehavior;
@@ -83,6 +85,13 @@ internal static class NativeWindow
     public static bool IsCommandDown => OperatingSystem.IsMacOS() && ((long)Get(Get(App, "currentEvent"), "modifierFlags") & (1L << 20)) != 0;
     public static bool IsShiftDown => OperatingSystem.IsMacOS() && ((long)Get(Get(App, "currentEvent"), "modifierFlags") & (1L << 17)) != 0;
     public static bool IsOptionDown => OperatingSystem.IsMacOS() && ((long)Get(Get(App, "currentEvent"), "modifierFlags") & (1L << 19)) != 0;
+    public static (double Across, double Down)? ScrollDistance => OperatingSystem.IsMacOS() ? ScrollDistanceOf(Get(App, "currentEvent")) : null;
+    private static (double Across, double Down)? ScrollDistanceOf(nint nativeEvent)
+    {
+        if (nativeEvent == 0 || (long)Get(nativeEvent, "type") != ScrollWheelEvent) return null;
+        double perUnit = SendBool(nativeEvent, sel_registerName("hasPreciseScrollingDeltas")) ? 1 : LineOfScrolling;
+        return (SendDouble(nativeEvent, sel_registerName("scrollingDeltaX")) * perUnit, SendDouble(nativeEvent, sel_registerName("scrollingDeltaY")) * perUnit);
+    }
     public static string CurrentKeyText
     {
         get

@@ -61,7 +61,7 @@ public sealed partial class MainView
         }
         if (!key.Option && !key.Shift && key.Code == VirtualKey.Escape)
         {
-            if (workspace.IsBusy) { workspace.Cancel(); UpdateStatus(); } else Clear();
+            if (workspace.IsBusy) { workspace.Cancel(); UpdateStatus(); } else ClearPage();
             return true;
         }
         return !key.Option && TryApplyScientificCharacter(key.Text);

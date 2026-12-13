@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Naturplay.Handwriting;
 using Naturplay.Tex;
 using NaturplayCalculator.Desktop.Controls;
 using NaturplayCalculator.Expressions;
@@ -12,6 +13,7 @@ using NaturplayCalculator.History;
 using NaturplayCalculator.Input;
 using NaturplayCalculator.Model;
 using NaturplayCalculator.Presentation;
+using NaturplayCalculator.Presentation.Handwriting;
 using NaturplayCalculator.Presentation.Input;
 using NaturplayCalculator.Presentation.Layout;
 using Windows.ApplicationModel.DataTransfer;
@@ -26,6 +28,8 @@ public sealed partial class MainView : UserControl
     private readonly FileSessionStore store;
     private readonly DispatcherTimer saveTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
     private readonly DispatcherTimer appearanceTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly DispatcherTimer busyTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
+    private bool busy, busyShown;
     private CalculatorWorkspace workspace = new();
     private Grid root = null!;
     private StackPanel formulas = null!;
@@ -33,11 +37,9 @@ public sealed partial class MainView : UserControl
     private TextBox formulaInput = null!;
     private TextBlock status = null!;
     private Button numeric = null!, symbolic = null!, angle = null!;
-    private FormulaView? inputFormula;
-    private ScrollViewer? inputFormulaScroll, resultFormulaScroll;
+    private ScrollViewer? resultFormulaScroll;
     private ScrollViewer? formulaScroll;
     private Button? locateErrorButton;
-    private bool inputFormulaWasEditing;
     private FormulaCaretMap? caretMap;
     private FormulaCaretSlot? formulaCaret;
     private FormulaEditSession? formulaEdit;
@@ -69,6 +71,7 @@ public sealed partial class MainView : UserControl
             SyncInput(); Refresh();
             nativeEditMenuInstalled = NativeEditMenu.Install(UndoEdit, RedoEdit);
             InstallNativeScientificKeyboard();
+            InstallNativeGestures();
             UpdateEditorTools();
             if (alwaysOnTop && !NativeWindow.SetAlwaysOnTop(true)) alwaysOnTop = false;
             UpdateModeButtons();
@@ -77,6 +80,7 @@ public sealed partial class MainView : UserControl
         };
         SizeChanged += (_, _) => UpdateAdaptiveLayout();
         saveTimer.Tick += async (_, _) => { saveTimer.Stop(); await SaveAsync(); };
+        busyTimer.Tick += (_, _) => { busyTimer.Stop(); busyShown = true; UpdateStatus(); };
         PreviewKeyDown += OnKeyDown;
         appearanceTimer.Tick += (_, _) =>
         {
@@ -86,8 +90,12 @@ public sealed partial class MainView : UserControl
             RebuildSurfacePreservingInput();
         };
         appearanceTimer.Start();
-        window.Activated += (_, _) => { if (loaded && !NativeKeyboard.IsInstalled) InstallNativeScientificKeyboard(); };
-        window.Closed += (_, _) => NativeKeyboard.Remove();
+        window.Activated += (_, _) =>
+        {
+            if (loaded && !NativeKeyboard.IsInstalled) InstallNativeScientificKeyboard();
+            if (loaded && !NativeGestures.IsInstalled) InstallNativeGestures();
+        };
+        window.Closed += (_, _) => { NativeKeyboard.Remove(); NativeGestures.Remove(); };
     }
 
     private TextBlock Text(string text, double size = 13, bool secondary = false)
@@ -140,7 +148,7 @@ public sealed partial class MainView : UserControl
         switch (label)
         {
             case "=": _ = CalculateAsync(); return;
-            case "AC": EraseSheet(); sheetPlacement = null; Clear(); return;
+            case "AC": ClearPage(); return;
             case "matrix": _ = ShowMatrixTemplateAsync(); return;
             case "矩阵": case "ƒ": return;
             case "⌫": if (!RemoveLastStroke()) DeleteScientific(true); return;
@@ -191,7 +199,10 @@ public sealed partial class MainView : UserControl
     private void ApplyEdit(InputEdit edit, bool focus = true, WorkspaceEditContext? context = null, FormulaCaretSlot? parentScope = null)
     {
         ResetFormulaSelection();
-        workspace.Edit(edit.Text, context ?? (edit.StartsNewCalculation ? WorkspaceEditContext.NewCalculation : WorkspaceEditContext.Preserve));
+        var how = context ?? (edit.StartsNewCalculation ? WorkspaceEditContext.NewCalculation : WorkspaceEditContext.Preserve);
+        // A calculation that begins anew does not stand where the last one was written.
+        if (how != WorkspaceEditContext.Preserve) sheetPlacement = null;
+        workspace.Edit(edit.Text, how);
         updating = true;
         input.Text = previousText = edit.Text;
         input.Select(Math.Min(edit.Caret, edit.Text.Length), 0);
@@ -222,6 +233,7 @@ public sealed partial class MainView : UserControl
         ResetFormulaSelection();
         formulaEdit = null;
         var edit = InputEditor.ApplyTypedText(previousText, input.Text, input.SelectionStart, workspace.Session.DraftIsSolved);
+        if (edit.ContinuesFromAnswer || edit.StartsNewCalculation) sheetPlacement = null;
         workspace.Edit(edit.Text, edit.ContinuesFromAnswer ? WorkspaceEditContext.DisplayedResult
             : edit.StartsNewCalculation ? WorkspaceEditContext.NewCalculation : WorkspaceEditContext.Preserve);
         updating = true;
@@ -255,6 +267,13 @@ public sealed partial class MainView : UserControl
     }
 
     private void Clear() { ConsumeShift(); workspace.Edit("", WorkspaceEditContext.NewCalculation); SyncInput(); Refresh(); input.Focus(FocusState.Programmatic); QueueSave(); }
+    private void ClearPage()
+    {
+        EraseSheet();
+        sheetPlacement = null; fittedScale = null; restView = null;
+        MoveView(new SheetView(1, 0, 0));
+        Clear();
+    }
     private void Refresh() { UpdateModeButtons(); RenderFormulas(); UpdateStatus(); RememberEditorPosition(); }
     private void UpdateModeButtons()
     {
@@ -269,8 +288,6 @@ public sealed partial class MainView : UserControl
         AutomationProperties.SetHelpText(symbolic, isNumeric ? "切换为符号计算" : "已选择");
         angle.Content = Caption(workspace.Session.DraftUseRadians ? "RAD" : "DEG");
         steps.Background = showSteps ? SystemBrush("secondarySystemFillColor") : TransparentBrush();
-        handwritingButton.Background = handwriting ? SystemBrush("secondarySystemFillColor") : TransparentBrush();
-        AutomationProperties.SetHelpText(handwritingButton, handwriting ? "手写输入已打开" : "手写输入已关闭");
         AutomationProperties.SetHelpText(steps, showSteps ? "计算过程已显示" : "计算过程已隐藏");
         pin.Background = alwaysOnTop ? SystemBrush("secondarySystemFillColor") : TransparentBrush();
         ToolTipService.SetToolTip(pin, alwaysOnTop ? OnWindows("取消置顶并恢复 Dock 入口", "退出画中画")
@@ -302,31 +319,14 @@ public sealed partial class MainView : UserControl
     private void RenderFormulas()
     {
         UpdateFormulaInputVisibility();
-        var previousFormula = inputFormula;
-        double previousOffset = inputFormulaScroll?.HorizontalOffset ?? 0;
-        bool preserveVerticalCenter = inputFormulaWasEditing && workspace.Result == null;
-        formulas.Children.Clear(); inputFormula = null; caretMap = null; sourceFallback = null; previewRow = null;
-        RenderSheet();
+        formulas.Children.Clear(); caretMap = null; sourceFallback = null;
         RequestPreview();
-        inputFormulaScroll = resultFormulaScroll = null;
-        inputFormulaWasEditing = false;
         // Formula type follows the page; helper text keeps its native size.
         double type = renderedFormulaScale = layout.FormulaScale, chrome = renderedChromeScale = layout.ChromeScale;
         if (workspace.DisplayResult == null) risenResult = null;
         string source = workspace.Session.Draft;
-        if (source.Length == 0)
-        {
-            var welcome = new StackPanel { Spacing = 12, Margin = new Thickness(0, 18, 0, 18) };
-            var prompt = Text("写下一个算式…", 26 * type, true);
-            prompt.FontWeight = Microsoft.UI.Text.FontWeights.Light;
-            prompt.Foreground = SystemBrush("placeholderTextColor");
-            welcome.Children.Add(prompt);
-            welcome.Children.Add(InputWays(12 * chrome));
-            formulas.Children.Add(welcome);
-            PositionInputBridge();
-            return;
-        }
-        if (!ExpressionPreview.IsMathCandidate(source))
+        bool document = !RenderSheet();
+        if (document && !ExpressionPreview.IsMathCandidate(source))
         {
             formulas.Children.Add(Text(workspace.Content?.Kind == "xml" ? "XML 文档" : "结构化文档", 22 * type));
             if (workspace.Content != null) RenderDocument(workspace.Content);
@@ -336,76 +336,16 @@ public sealed partial class MainView : UserControl
                 formulas.Children.Add(sourceFallback);
                 formulas.Children.Add(Text(Keys("回车展开 · ⌘L 文本编辑"), 12 * chrome, true));
             }
-            PositionInputBridge();
-            return;
         }
-        try
-        {
-            var preview = ExpressionPreview.Create(source, workspace.Session.Mode == CalculationMode.Symbolic);
-            inputFormula = NewFormula(preview.Formula.Latex, (workspace.Result == null ? 32 : 26) * type, workspace.Result != null,
-                previousFormula, animate: true, preserveVerticalCenter: preserveVerticalCenter);
-            inputFormulaWasEditing = workspace.Result == null;
-            caretMap = new FormulaCaretMap(source, preview.Formula, inputFormula.Layout!);
-            // A transparent XAML hit surface also covers the gaps inside a fraction
-            // or matrix; the GPU canvas itself has no background for hit testing.
-            var editable = new Border { Child = inputFormula, Background = TransparentBrush(), HorizontalAlignment = HorizontalAlignment.Left };
-            editable.ContextFlyout = FormulaNavigationMenu();
-            inputFormulaScroll = FormulaLine(editable);
-            var inputScroll = inputFormulaScroll;
-            inputScroll.Loaded += (_, _) => { inputScroll.ChangeView(previousOffset, null, null, true); EnsureFormulaCaretVisible(); };
-            inputScroll.SizeChanged += (_, _) => EnsureFormulaCaretVisible();
-            inputScroll.ViewChanged += (_, _) => PositionInputBridge();
-            inputFormula.LayoutUpdated += (_, _) => PositionInputBridge();
-            formulas.Children.Add(inputScroll);
-            AddPreviewRow(type);
-            if (showSteps && workspace.Content?.Calculation is { } calculation)
-            {
-                var formatter = new ExpressionTexFormatter();
-                string? finalLatex = workspace.Result is { } finalResult ? formatter.Format(finalResult.Expression, true, true).Latex : null;
-                string previousLatex = preview.Formula.Latex;
-                int displayed = 0;
-                foreach (var step in calculation.Steps)
-                {
-                    string latex = formatter.Format(step, true, true).Latex;
-                    // The shared calculation trace includes the final value.
-                    // Show it once, in the larger final-result row below.
-                    if (latex == finalLatex || latex == previousLatex) continue;
-                    previousLatex = latex;
-                    formulas.Children.Add(FormulaLine(NewFormula("= " + latex, 22 * type, true)));
-                    if (++displayed == 12) break;
-                }
-            }
-            if (workspace.DisplayResult is { } result)
-            {
-                var answer = NewFormula("= " + new ExpressionTexFormatter().Format(result.Expression, true, true).Latex, 38 * type);
-                var resultRow = new Grid();
-                resultRow.ColumnDefinitions.Add(new ColumnDefinition());
-                resultRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                resultFormulaScroll = FormulaLine(answer); resultRow.Children.Add(resultFormulaScroll);
-                if (workspace.CanToggleResultFormat)
-                {
-                    string help = workspace.IsDecimalResult ? "显示精确结果" : "显示小数结果";
-                    var format = Button(workspace.IsDecimalResult ? "精确" : "小数", ToggleResultFormat, help);
-                    format.Content = Text(workspace.IsDecimalResult ? "精确" : "小数", 11 * chrome, true);
-                    format.Padding = new Thickness(10, 10, 0, 10);
-                    ToolTipService.SetToolTip(format, help + " · 不重新计算");
-                    Grid.SetColumn(format, 1); resultRow.Children.Add(format);
-                }
-                formulas.Children.Add(resultRow);
-                Rise(resultRow, result.Code);
-                if (result.Conditions.Count > 0) formulas.Children.Add(Text("条件 · " + string.Join("；", result.DisplayConditions), 12 * chrome, true));
-                if (result.UsesFixedRadians) formulas.Children.Add(Text("结果中的三角函数保留原角度含义", 12 * chrome, true));
-            }
-            UpdateCaret();
-        }
-        catch (Exception ex) when (ex is TexParseException || ex is ArgumentException || ex is InvalidOperationException)
+        else if (document)
         {
             sourceFallback = Text(source, 24 * type); sourceFallback.TextWrapping = TextWrapping.Wrap;
             formulas.Children.Add(sourceFallback);
             formulas.Children.Add(Text(Keys("继续输入 · ⌘L 文本编辑"), 12 * chrome, true));
-            PositionInputBridge();
-            System.Diagnostics.Debug.WriteLine(ex);
         }
+        if (formulaScroll != null) formulaScroll.Visibility = document ? Visibility.Visible : Visibility.Collapsed;
+        if (sheetFrame != null) sheetFrame.Visibility = document ? Visibility.Collapsed : Visibility.Visible;
+        UpdateCaret();
     }
 
     private FormulaView NewFormula(string latex, double size, bool secondary = false,
@@ -485,7 +425,7 @@ public sealed partial class MainView : UserControl
     private void UpdateCaret()
     {
         if (updating || composing) return;
-        if (caretMap == null || inputFormula == null) { UpdateSheetCaret(); PositionInputBridge(); RememberEditorPosition(); return; }
+        if (caretMap == null || sheetFormula == null) { sheetCaret = null; PositionInputBridge(); RememberEditorPosition(); return; }
         int length = ActiveInput.SelectionLength;
         if (length > 0 && selectionAnchor != null && selectionFocus != null)
         {
@@ -496,34 +436,18 @@ public sealed partial class MainView : UserControl
             : formulaEdit == null ? caretMap.FromText(input.SelectionStart)
             : caretMap.FromSession(formulaEdit, formulaCaret);
         if (length == 0) ResetFormulaSelection();
-        inputFormula.ShowCaret(workspace.Session.DraftIsSolved || length > 0 ? null : formulaCaret?.Geometry);
-        inputFormula.ShowSelection(caretMap.SelectionBounds(SelectionStart, length), SystemColor("selectedTextBackgroundColor"));
+        sheetFormula.ShowCaret(workspace.Session.DraftIsSolved || length > 0 ? null : formulaCaret?.Geometry);
+        sheetFormula.ShowSelection(caretMap.SelectionBounds(SelectionStart, length), SystemColor("selectedTextBackgroundColor"));
         var region = length == 0 && formulaEdit?.IsScoped == true ? formulaCaret?.Region : null;
-        inputFormula.ShowScope(region == null ? null : new TexSpan(region.TexStart, region.TexLength), SystemColor("secondaryLabelColor"));
+        sheetFormula.ShowScope(region == null ? null : new TexSpan(region.TexStart, region.TexLength), SystemColor("secondaryLabelColor"));
+        sheetCaret = !workspace.Session.DraftIsSolved && formulaCaret?.Geometry is { } stop && sheetPlacement is { } place
+            ? new InkBounds(place.X + stop.X, place.Y + stop.Top, place.X + stop.X, place.Y + stop.Top + stop.Height) : null;
         PositionInputBridge();
-        EnsureFormulaCaretVisible();
-        UpdateSheetCaret();
+        // A caret that typing moved is kept in sight; after a reading the formula is, as far as the view allows.
+        bool read = workspace.Session.Draft == readSource;
+        if (read && readCaret < 0) readCaret = CaretPosition;
+        RevealFormula(typing: !(read && CaretPosition == readCaret));
         RememberEditorPosition();
-    }
-
-    private void EnsureFormulaCaretVisible()
-    {
-        if (workspace.Session.DraftIsSolved || formulaCaret == null || inputFormula == null) return;
-        var caret = formulaCaret.Geometry;
-        if (inputFormulaScroll is { ViewportWidth: > 0 } scroll)
-        {
-            double offset = CaretViewport.Reveal(scroll.HorizontalOffset, scroll.ViewportWidth,
-                scroll.ExtentWidth, caret.X + 3, 2, 24);
-            if (Math.Abs(offset - scroll.HorizontalOffset) > .01) scroll.ChangeView(offset, null, null, true);
-        }
-        if (formulaScroll is { ViewportHeight: > 0 } vertical && inputFormula.IsLoaded)
-        {
-            var bounds = inputFormula.TransformToVisual(vertical).TransformBounds(
-                new Windows.Foundation.Rect(caret.X + 3, caret.Top + 3, 2, caret.Height));
-            double offset = CaretViewport.Reveal(vertical.VerticalOffset, vertical.ViewportHeight,
-                vertical.ExtentHeight, bounds.Y + vertical.VerticalOffset, bounds.Height, 16);
-            if (Math.Abs(offset - vertical.VerticalOffset) > .01) vertical.ChangeView(null, offset, null, true);
-        }
     }
 
     private void LocateError()
@@ -563,7 +487,7 @@ public sealed partial class MainView : UserControl
                 catch (TexParseException) { content.Children.Add(Text(record.Answer.DisplayText, 17)); }
             }
             else content.Children.Add(Text(record.Kind.ToUpperInvariant(), 17));
-            var button = Button("", () => { workspace.Recall(record); SyncInput(); Refresh(); QueueSave(); recalled?.Invoke(); }, RecallName(record));
+            var button = Button("", () => { workspace.Recall(record); sheetPlacement = null; SyncInput(); Refresh(); QueueSave(); recalled?.Invoke(); }, RecallName(record));
             ToolTipService.SetToolTip(button, (record.Mode == CalculationMode.Symbolic ? "符号计算" : "数值计算") + " · " + (record.UseRadians ? "RAD" : "DEG") + "\n" + record.Input);
             button.Content = content; button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.HorizontalAlignment = HorizontalAlignment.Stretch; button.Padding = new Thickness(0, 20, 0, 22);
@@ -606,7 +530,13 @@ public sealed partial class MainView : UserControl
     private void UpdateStatus()
     {
         UpdateEditorTools();
-        status.Text = workspace.IsBusy ? "正在计算…  esc  取消" : workspace.Error ?? notification ?? "";
+        if (busy != workspace.IsBusy)
+        {
+            busy = workspace.IsBusy; busyShown = false;
+            busyTimer.Stop();
+            if (busy) busyTimer.Start();
+        }
+        status.Text = busy && busyShown ? "正在计算…  esc  取消" : workspace.Error ?? notification ?? "";
         status.Foreground = workspace.Error == null ? SystemBrush("secondaryLabelColor") : SystemBrush("systemRedColor");
         status.Visibility = string.IsNullOrEmpty(status.Text) ? Visibility.Collapsed : Visibility.Visible;
         status.FontSize = 11 * layout.ChromeScale;
@@ -652,7 +582,7 @@ public sealed partial class MainView : UserControl
             RenderFormulas(); UpdateStatus(); QueueSave();
         }
         if (e.Key == VirtualKey.Enter) { e.Handled = true; _ = CalculateAsync(); }
-        else if (e.Key == VirtualKey.Escape) { e.Handled = true; if (workspace.IsBusy) { workspace.Cancel(); UpdateStatus(); } else Clear(); }
+        else if (e.Key == VirtualKey.Escape) { e.Handled = true; if (workspace.IsBusy) { workspace.Cancel(); UpdateStatus(); } else ClearPage(); }
         else if (command && e.Key == VirtualKey.C && shift) { e.Handled = true; CopyResult(); }
         else if (command && e.Key == VirtualKey.L) { e.Handled = true; _ = ShowSourceEditorAsync(); }
         else if (command && e.Key == VirtualKey.A) { e.Handled = true; SelectAllFormula(); }

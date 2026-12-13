@@ -9,6 +9,7 @@ using Naturplay.Handwriting;
 using Naturplay.Tex;
 using NaturplayCalculator.Desktop.Controls;
 using NaturplayCalculator.Expressions;
+using NaturplayCalculator.Input;
 using NaturplayCalculator.Model;
 using NaturplayCalculator.Presentation;
 using NaturplayCalculator.Presentation.Animation;
@@ -17,7 +18,7 @@ using NaturplayCalculator.Presentation.Layout;
 
 namespace NaturplayCalculator.Desktop;
 
-// Handwriting. In this mode the paper is a sheet to write on, with a finger, a pen or the
+// Handwriting. The paper is a sheet to write on, with a finger, a pen or the
 // mouse. A moment after the hand stops, the sheet is read: the strokes turn into the printed
 // formula, where and as large as they were written, and the hand can go on beside it, write
 // into its empty places, cross symbols out or write over them. The whole sheet is read anew
@@ -26,15 +27,17 @@ namespace NaturplayCalculator.Desktop;
 public sealed partial class MainView
 {
     private const double InkPen = 2.6, ReadAfterMilliseconds = 850, BeginAfterMilliseconds = 220;
-    private bool handwriting;
-    private Button handwritingButton = null!;
     private Canvas? inkSheet;
     private FormulaView? sheetFormula;
     // The frame holds the paper and, under it, the strip.
     private Grid? sheetFrame;
     private Border? sheetStrip;
-    private TextBlock? sheetHint;
-    private FormulaPlacement? sheetPlacement;
+    private StackPanel? sheetWelcome;
+    // Where the formula stands on the paper. A formula that is written on, typed into or read
+    // again keeps its place; one that takes the place of another has none, and is given one.
+    private FormulaPlacement? sheetPlacement, shownPlacement;
+    private double? fittedScale;
+    private SheetView? restView;
     private readonly List<InkStroke> inkStrokes = new();
     private readonly List<Polyline> inkShapes = new();
     private List<InkPoint>? inkPoints;
@@ -49,11 +52,13 @@ public sealed partial class MainView
     private HandwritingPage? readPage;
     private InkStroke[] readStrokes = Array.Empty<InkStroke>();
     private CancellationTokenSource? choosing;
+    private Task? choosingTask;
     // The other formulas the last reading may be, and the formula on the sheet they belong to.
     private List<string> sheetReadings = new();
     private string? sheetReadingsFor;
     private readonly DispatcherTimer inkPause = new() { Interval = TimeSpan.FromMilliseconds(ReadAfterMilliseconds) };
     private readonly DispatcherTimer inkLift = new() { Interval = TimeSpan.FromMilliseconds(BeginAfterMilliseconds) };
+    private readonly DispatcherTimer inkRest = new() { Interval = TimeSpan.FromMinutes(3) };
     private bool inkTimersAttached;
     // The view of the paper on its way to where the formula shows.
     private readonly DispatcherTimer viewTween = new() { Interval = TimeSpan.FromMilliseconds(16) };
@@ -61,7 +66,7 @@ public sealed partial class MainView
     private long tweenStarted;
     // Where the caret stands on the paper; and the formula a reading put there, with the caret
     // it left: a caret that typing moved since is followed, one that a reading left is not.
-    private double? sheetCaretX;
+    private InkBounds? sheetCaret;
     private string? readSource;
     private int readCaret = -1;
 
@@ -73,10 +78,11 @@ public sealed partial class MainView
     private uint? panPointer;
     private Windows.Foundation.Point panFrom;
     private double panX, panY;
+    private bool panMenu;
     private readonly Dictionary<uint, Windows.Foundation.Point> inkTouches = new();
     private (double Distance, Windows.Foundation.Point Centre, double Scale, double X, double Y)? pinch;
     private readonly HashSet<uint> spentTouches = new();
-    private const double GridStep = 24, SmallestView = SheetLayout.SmallestView, LargestView = SheetLayout.LargestView;
+    private const double GridStep = 24, SmallestView = SheetLayout.SmallestView, LargestView = SheetLayout.LargestView, ReadableType = 24;
 
     private InkPoint OnPaper(Windows.Foundation.Point point) => new((point.X - inkView.TranslateX) / inkView.ScaleX, (point.Y - inkView.TranslateY) / inkView.ScaleY);
 
@@ -85,13 +91,14 @@ public sealed partial class MainView
         inkView.ScaleX = inkView.ScaleY = Math.Clamp(scale, SmallestView, LargestView);
         inkView.TranslateX = x; inkView.TranslateY = y;
         DrawGrid();
+        PositionInputBridge();
     }
 
     // Enlarges or reduces the view around a point of the sheet, which stays where it is.
     private void ZoomAt(Windows.Foundation.Point centre, double factor)
     {
-        double from = inkView.ScaleX, to = Math.Clamp(from * factor, SmallestView, LargestView);
-        SetView(to, centre.X - (centre.X - inkView.TranslateX) * to / from, centre.Y - (centre.Y - inkView.TranslateY) * to / from);
+        var to = SheetLayout.Zoom(new SheetView(inkView.ScaleX, inkView.TranslateX, inkView.TranslateY), centre.X, centre.Y, factor);
+        SetView(to.Scale, to.X, to.Y);
     }
 
     // Faint squares, like the paper of an exercise book; they move and grow with the writing.
@@ -118,8 +125,32 @@ public sealed partial class MainView
         if (inkSheet == null) return;
         var point = e.GetCurrentPoint(inkSheet);
         viewTween.Stop();
-        ZoomAt(point.Position, Math.Pow(2, point.Properties.MouseWheelDelta / 480.0));
+        double turned = point.Properties.MouseWheelDelta;
+        bool command = NativeWindow.IsCommandDown || (e.KeyModifiers & Windows.System.VirtualKeyModifiers.Windows) != 0;
+        if (OperatingSystem.IsMacOS() && !command)
+        {
+            var (across, down) = NativeWindow.ScrollDistance ?? (point.Properties.IsHorizontalMouseWheel ? (turned, 0d) : (0d, turned));
+            var to = SheetLayout.Scroll(new SheetView(inkView.ScaleX, inkView.TranslateX, inkView.TranslateY), across / layout.Scale, down / layout.Scale);
+            SetView(to.Scale, to.X, to.Y);
+        }
+        else ZoomAt(point.Position, Math.Pow(2, turned / 480.0));
         e.Handled = true;
+    }
+
+    private void InstallNativeGestures()
+    {
+        if (XamlRoot is { } surface) NativeGestures.Install(NativeWindow.CalculatorWindowHandle, surface, OnSheetPinched);
+    }
+
+    private bool OnSheetPinched(Windows.Foundation.Point inWindow, double magnification)
+    {
+        if (dialogOpen || sheetFrame?.Visibility != Visibility.Visible || inkSheet is not { XamlRoot: { Content: { } surface } root } sheet || VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 0) return false;
+        var at = surface.TransformToVisual(sheet).TransformPoint(inWindow);
+        if (at.X < 0 || at.Y < 0 || at.X > sheet.ActualWidth || at.Y > sheet.ActualHeight) return false;
+        viewTween.Stop();
+        var to = SheetLayout.Pinch(new SheetView(inkView.ScaleX, inkView.TranslateX, inkView.TranslateY), at.X, at.Y, magnification);
+        SetView(to.Scale, to.X, to.Y);
+        return true;
     }
 
     // Two fingers move and resize the paper; the stroke the first finger began is not writing.
@@ -159,31 +190,26 @@ public sealed partial class MainView
     // In symbolic calculation a letter is a variable; an o or an l would be read for a zero or a one.
     private string HandwritingLetters => workspace.Session.Mode == CalculationMode.Symbolic ? "abcdefghikmnpqrstuvwxyz" : "ei";
 
-    private void ToggleHandwriting()
+    private void WakeRecognizer()
     {
-        if (!HandwritingAvailable) return;
-        handwriting = !handwriting;
-        if (handwriting)
-        {
-            // The model takes about a second to load: begin before the first stroke.
-            recognizerLoad ??= Task.Run(() => { var recognizer = new HandwritingRecognizer(); recognizer.Warm(); return recognizer; });
-            sheetPlacement = null;
-        }
-        else
-        {
-            EraseSheet();
-            var load = recognizerLoad; recognizerLoad = null;
-            // Several hundred megabytes: released as soon as the sheet is put away.
-            load?.ContinueWith(task => { if (task.Status == TaskStatus.RanToCompletion) task.Result.Dispose(); }, TaskScheduler.Default);
-        }
-        ShowInkSheet();
-        Refresh();
-        // The keyboard keeps writing into the formula, at the caret the sheet shows.
-        ActiveInput.Focus(FocusState.Programmatic);
+        // The model takes about a second to load: begin with the first stroke.
+        recognizerLoad ??= Task.Run(() => { var recognizer = new HandwritingRecognizer(); recognizer.Warm(); return recognizer; });
+        inkRest.Stop(); inkRest.Start();
     }
 
-    // The sheet lies over the paper and takes its place while handwriting is on.
-    private void ShowInkSheet()
+    private void RestRecognizer()
+    {
+        inkRest.Stop();
+        if (recognizerLoad is not { } load) return;
+        if (inkStrokes.Count > 0 || inkPoints != null) { inkRest.Start(); return; }
+        recognizerLoad = null;
+        // Several hundred megabytes: released when the hand has rested for a while.
+        Task.WhenAll(new Task?[] { readingTask, choosingTask }.OfType<Task>()).ContinueWith(_ => load.ContinueWith(
+            task => { if (task.Status == TaskStatus.RanToCompletion) task.Result.Dispose(); }, TaskScheduler.Default), TaskScheduler.Default);
+    }
+
+    // The sheet is the paper of the page: the formula stands on it however it was entered.
+    private void BuildSheet()
     {
         if (!inkTimersAttached)
         {
@@ -191,18 +217,9 @@ public sealed partial class MainView
             viewTween.Tick += (_, _) => OnViewTween();
             inkLift.Tick += (_, _) => { inkLift.Stop(); BeginReading(); };
             inkPause.Tick += async (_, _) => { inkPause.Stop(); await FinishReadingAsync(); };
+            inkRest.Tick += (_, _) => RestRecognizer();
         }
-        if (formulaScroll == null) return;
-        formulaScroll.Opacity = handwriting ? 0 : 1;
-        formulaScroll.IsHitTestVisible = !handwriting;
-        if (!handwriting)
-        {
-            if (sheetFrame != null) formulaStage.Children.Remove(sheetFrame);
-            sheetFrame = null; sheetStrip = null; inkSheet = null; inkPaper = null; inkGrid = null; sheetFormula = null; sheetHint = null;
-            inkTouches.Clear(); spentTouches.Clear(); pinch = null; panPointer = null; viewTween.Stop();
-            return;
-        }
-        if (sheetFrame != null && formulaStage.Children.Contains(sheetFrame)) return;
+        inkTouches.Clear(); spentTouches.Clear(); pinch = null; panPointer = null; dragPointer = null; dragAnchor = null; viewTween.Stop();
         // The paper above, and under it a strip for what does not belong to the writing.
         sheetFrame = new Grid();
         sheetFrame.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -216,38 +233,48 @@ public sealed partial class MainView
         Grid.SetRow(sheetStrip, 1);
         sheetFrame.Children.Add(sheetStrip);
         inkSheet = new Canvas { Background = TransparentBrush() };
-        AutomationProperties.SetName(inkSheet, "手写区");
+        AutomationProperties.SetName(inkSheet, "纸面");
         inkSheet.PointerPressed += OnInkPressed;
         inkSheet.PointerMoved += OnInkMoved;
         inkSheet.PointerReleased += OnInkReleased;
-        inkSheet.PointerCanceled += OnInkReleased;
-        inkSheet.PointerCaptureLost += (_, e) => { if (inkPointer == e.Pointer.PointerId) EndStroke(); };
+        inkSheet.PointerCanceled += (sender, e) => { panMenu = false; OnInkReleased(sender, e); };
+        inkSheet.PointerCaptureLost += (_, e) =>
+        {
+            if (inkPointer == e.Pointer.PointerId) EndStroke();
+            if (dragPointer == e.Pointer.PointerId) { dragPointer = null; dragAnchor = null; }
+            if (panPointer == e.Pointer.PointerId) panPointer = null;
+        };
         inkSheet.PointerWheelChanged += OnInkWheel;
         inkSheet.DoubleTapped += (_, e) => { ResetView(); e.Handled = true; };
         inkSheet.ContextRequested += (_, e) => e.Handled = true;
         // The paper that shows grew or shrank, with the window or with the strip under it.
-        inkSheet.SizeChanged += (_, _) => { DrawGrid(); RenderSheet(); RevealFormula(false); };
+        inkSheet.SizeChanged += (_, _) => { DrawGrid(); RenderSheet(); UpdateCaret(); };
         inkPaper = new Canvas { RenderTransform = inkView, IsHitTestVisible = false };
-        inkGrid = new Microsoft.UI.Xaml.Shapes.Path { Stroke = SystemBrush("separatorColor"), Opacity = .45, IsHitTestVisible = false };
+        inkGrid = PaintedWhereverItLies(new Microsoft.UI.Xaml.Shapes.Path { Stroke = SystemBrush("separatorColor"), Opacity = .45, IsHitTestVisible = false });
         inkPaper.Children.Add(inkGrid);
         inkSheet.Children.Add(inkPaper);
         sheetFrame.Children.Add(inkSheet);
         formulaStage.Children.Add(sheetFrame);
-        sheetFormula = null; sheetHint = null;
+        sheetFormula = null; sheetWelcome = null; shownPlacement = null;
         // Strokes that were on the sheet before the surface was rebuilt.
         inkShapes.Clear();
         foreach (var stroke in inkStrokes) inkPaper.Children.Add(Shape(stroke.Points));
         DrawGrid();
-        RenderSheet();
+    }
+
+    private static T PaintedWhereverItLies<T>(T shape) where T : Microsoft.UI.Xaml.Shapes.Shape
+    {
+        shape.MinWidth = shape.MinHeight = 1;
+        return shape;
     }
 
     private Polyline Shape(IEnumerable<InkPoint> points)
     {
-        var shape = new Polyline
+        var shape = PaintedWhereverItLies(new Polyline
         {
             Stroke = SystemBrush("labelColor"), StrokeThickness = InkPen, StrokeLineJoin = PenLineJoin.Round,
             StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, IsHitTestVisible = false
-        };
+        });
         foreach (var point in points) shape.Points.Add(new Windows.Foundation.Point(point.X, point.Y));
         // A dot is a stroke too: a line to itself is drawn as a round point.
         if (shape.Points.Count == 1) shape.Points.Add(shape.Points[0]);
@@ -257,28 +284,32 @@ public sealed partial class MainView
 
     private void OnInkPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (inkSheet == null || inkPaper == null || dialogOpen) return;
+        if (inkSheet == null || inkPaper == null || dialogOpen || composing) return;
         var point = e.GetCurrentPoint(inkSheet);
-        bool mouse = e.Pointer.PointerDeviceType == PointerDeviceType.Mouse;
-        if (mouse && (point.Properties.IsRightButtonPressed || point.Properties.IsMiddleButtonPressed))
+        bool mouse = e.Pointer.PointerDeviceType == PointerDeviceType.Mouse, left = point.Properties.IsLeftButtonPressed;
+        if (mouse && !left && !point.Properties.IsRightButtonPressed && !point.Properties.IsMiddleButtonPressed) return;
+        bool shift = NativeWindow.IsShiftDown || (e.KeyModifiers & Windows.System.VirtualKeyModifiers.Shift) != 0;
+        var action = SheetPointer.Begin(mouse, left, shift, HandwritingAvailable);
+        if (action == SheetAction.Pan)
         {
             // The right or the middle button drags the paper.
             panPointer = e.Pointer.PointerId; panFrom = point.Position; panX = inkView.TranslateX; panY = inkView.TranslateY;
+            panMenu = point.Properties.IsRightButtonPressed;
             inkSheet.CapturePointer(e.Pointer); e.Handled = true;
             return;
         }
-        if (mouse && !point.Properties.IsLeftButtonPressed) return;
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch)
         {
             inkTouches[e.Pointer.PointerId] = point.Position;
-            if (inkTouches.Count >= 2) { inkSheet.CapturePointer(e.Pointer); BeginPinch(); e.Handled = true; return; }
+            if (inkTouches.Count >= 2) { inkSheet.CapturePointer(e.Pointer); dragPointer = null; dragAnchor = null; BeginPinch(); e.Handled = true; return; }
         }
+        if (action == SheetAction.Select) { BeginSelection(e, shift); return; }
         if (inkPointer != null) return;
         // The hand is writing again: the paper stays where it is, and what was being read is out of date.
         viewTween.Stop();
         inkLift.Stop(); inkPause.Stop(); inkVersion++; reading?.Cancel(); choosing?.Cancel();
         if (notification != null) { notification = null; UpdateStatus(); }
-        if (sheetHint != null) sheetHint.Visibility = Visibility.Collapsed;
+        if (sheetWelcome != null) sheetWelcome.Visibility = Visibility.Collapsed;
         inkPointer = e.Pointer.PointerId;
         inkPoints = new List<InkPoint> { OnPaper(point.Position) };
         inkShape = Shape(inkPoints);
@@ -287,31 +318,68 @@ public sealed partial class MainView
         e.Handled = true;
     }
 
+    private void BeginSelection(PointerRoutedEventArgs e, bool extend)
+    {
+        e.Handled = true;
+        if (sheetFormula is not { Visibility: Visibility.Visible, Layout: not null } formula || caretMap == null) { ActiveInput.Focus(FocusState.Pointer); return; }
+        var point = e.GetCurrentPoint(formula).Position;
+        var slot = caretMap.FromGeometry(formula.HitTest(point.X, point.Y));
+        if (extend && formulaCaret != null) SelectFormulaRange(selectionAnchor ?? formulaCaret, slot);
+        else SelectFormulaCaret(slot);
+        dragAnchor = selectionAnchor ?? formulaCaret;
+        dragPointer = e.Pointer.PointerId;
+        inkSheet!.CapturePointer(e.Pointer);
+    }
+
     private void OnInkMoved(object sender, PointerRoutedEventArgs e)
     {
         if (inkSheet == null) return;
         var position = e.GetCurrentPoint(inkSheet).Position;
-        if (panPointer == e.Pointer.PointerId) { SetView(inkView.ScaleX, panX + position.X - panFrom.X, panY + position.Y - panFrom.Y); e.Handled = true; return; }
+        if (panPointer == e.Pointer.PointerId)
+        {
+            if (!SheetPointer.IsTap((Math.Abs(position.X - panFrom.X) + Math.Abs(position.Y - panFrom.Y)) * layout.Scale)) panMenu = false;
+            if (!panMenu) SetView(inkView.ScaleX, panX + position.X - panFrom.X, panY + position.Y - panFrom.Y);
+            e.Handled = true; return;
+        }
         if (inkTouches.ContainsKey(e.Pointer.PointerId)) inkTouches[e.Pointer.PointerId] = position;
         if (pinch != null) { MovePinch(); e.Handled = true; return; }
+        if (dragPointer == e.Pointer.PointerId)
+        {
+            if (dragAnchor != null && caretMap != null && sheetFormula is { Visibility: Visibility.Visible, Layout: not null } formula)
+            {
+                var at = e.GetCurrentPoint(formula).Position;
+                SelectFormulaRange(dragAnchor, caretMap.FromGeometry(formula.HitTest(at.X, at.Y)));
+            }
+            e.Handled = true; return;
+        }
         if (inkPoints == null || inkShape == null || inkPointer != e.Pointer.PointerId) return;
         var next = OnPaper(position); var last = inkPoints[^1];
         if (Math.Abs(next.X - last.X) + Math.Abs(next.Y - last.Y) < .6 / inkView.ScaleX) return;
         inkPoints.Add(next);
         if (inkPoints.Count == 2) inkShape.Points.RemoveAt(1);
         inkShape.Points.Add(new Windows.Foundation.Point(next.X, next.Y));
+        if (recognizerLoad == null && !SheetPointer.IsTap((Math.Abs(next.X - inkPoints[0].X) + Math.Abs(next.Y - inkPoints[0].Y)) * inkView.ScaleX * layout.Scale)) WakeRecognizer();
         e.Handled = true;
     }
 
     private void OnInkReleased(object sender, PointerRoutedEventArgs e)
     {
         uint id = e.Pointer.PointerId;
+        bool panned = panPointer == id, selected = dragPointer == id;
+        if (panned) panPointer = null;
+        if (selected) { dragPointer = null; dragAnchor = null; }
         inkSheet?.ReleasePointerCapture(e.Pointer);
-        if (panPointer == id) { panPointer = null; e.Handled = true; return; }
+        if (panned)
+        {
+            e.Handled = true;
+            if (panMenu && inkSheet != null)
+                FormulaNavigationMenu().ShowAt(inkSheet, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = e.GetCurrentPoint(inkSheet).Position });
+            return;
+        }
         inkTouches.Remove(id);
         if (pinch != null && inkTouches.Count < 2) pinch = null;
         // A finger that moved the paper does not write when the other is lifted.
-        if (spentTouches.Remove(id)) { e.Handled = true; return; }
+        if (spentTouches.Remove(id) || selected) { e.Handled = true; return; }
         if (inkPointer != id) return;
         EndStroke();
         e.Handled = true;
@@ -322,52 +390,26 @@ public sealed partial class MainView
         if (inkPoints == null) return;
         var stroke = new InkStroke(inkPoints, InkPen); var shape = inkShape;
         inkPoints = null; inkShape = null; inkPointer = null;
-        // A tap is not a decimal point on an empty sheet, nor on the printed formula, where
-        // it puts the caret. Among strokes that are still ink it is a dot of the writing.
-        bool tap = stroke.Length < 1.5 && inkStrokes.Count == 0;
-        if (tap && (sheetFormula?.Visibility != Visibility.Visible || PlaceSheetCaret(stroke.Points[0])))
+        // A tap is not a decimal point: it puts the caret into the printed formula. Among
+        // strokes that are still ink it is a dot of the writing.
+        if (SheetPointer.IsTap(stroke.Length * inkView.ScaleX * layout.Scale) && inkStrokes.Count == 0)
         {
             if (shape != null) { inkPaper?.Children.Remove(shape); inkShapes.Remove(shape); }
-            if (sheetFormula?.Visibility != Visibility.Visible) RenderSheet();
+            PlaceSheetCaret(stroke.Points[0]);
+            ShowWelcome();
             return;
         }
+        WakeRecognizer();
         inkStrokes.Add(stroke);
         inkLift.Stop(); inkLift.Start(); inkPause.Stop(); inkPause.Start();
     }
 
-    // Puts the caret where the printed formula was tapped. False when the tap was beside it.
-    private bool PlaceSheetCaret(InkPoint point)
+    // Puts the caret where the printed formula was tapped, or at its place nearest to the tap.
+    private void PlaceSheetCaret(InkPoint point)
     {
-        if (sheetFormula?.Layout is not { } printed || sheetPlacement is not { } place || caretMap == null) return false;
-        var box = HandwritingPlacement.InkBox(printed);
-        double reach = .25 * box.Height;
-        if (!new InkBounds(place.X + box.Left - reach, place.Y + box.Top - reach, place.X + box.Right + reach, place.Y + box.Bottom + reach).Contains(point.X, point.Y)) return false;
-        // The same formula is laid out on the paper under the sheet: a stop of this layout is one of that.
-        SelectFormulaCaret(caretMap.FromGeometry(printed.HitTest(point.X - place.X, point.Y - place.Y)));
+        if (sheetFormula is { Visibility: Visibility.Visible, Layout: { } printed } && sheetPlacement is { } place && caretMap != null)
+            SelectFormulaCaret(caretMap.FromGeometry(printed.HitTest(point.X - place.X, point.Y - place.Y)));
         ActiveInput.Focus(FocusState.Programmatic);
-        return true;
-    }
-
-    // Shows the caret, the selection and the scope of the editor on the formula of the sheet.
-    private void UpdateSheetCaret()
-    {
-        if (!handwriting || sheetFormula is not { Layout: { } printed } || sheetFormula.Visibility != Visibility.Visible) return;
-        int length = ActiveInput.SelectionLength;
-        var stop = caretMap == null || workspace.Session.DraftIsSolved || length > 0 ? null : formulaCaret?.Geometry;
-        var shown = stop == null ? null : printed.Carets.FirstOrDefault(c => c.Offset == stop.Offset && c.Row.Equals(stop.Row));
-        sheetFormula.ShowCaret(shown);
-        sheetCaretX = shown != null && sheetPlacement is { } place ? place.X + shown.X : null;
-        // The paper lays the formula out at another size.
-        double scale = inputFormula?.Layout is { Width: > 0 } paper ? printed.Width / paper.Width : 1;
-        var selected = caretMap == null || length == 0 ? Array.Empty<TexRect>()
-            : caretMap.SelectionBounds(SelectionStart, length).Select(r => new TexRect(r.X * scale, r.Y * scale, r.Width * scale, r.Height * scale)).ToArray();
-        sheetFormula.ShowSelection(selected, SystemColor("selectedTextBackgroundColor"));
-        var region = length == 0 && formulaEdit?.IsScoped == true ? formulaCaret?.Region : null;
-        sheetFormula.ShowScope(region == null ? null : new TexSpan(region.TexStart, region.TexLength), SystemColor("secondaryLabelColor"));
-        // A caret that typing moved is kept in sight; after a reading the formula is, as far as the view allows.
-        bool read = workspace.Session.Draft == readSource;
-        if (read && readCaret < 0) readCaret = CaretPosition;
-        RevealFormula(typing: !(read && CaretPosition == readCaret));
     }
 
     private void EraseSheet()
@@ -382,7 +424,7 @@ public sealed partial class MainView
     /// <summary>Takes back the last stroke, when there is one.</summary>
     private bool RemoveLastStroke()
     {
-        if (!handwriting || inkStrokes.Count == 0 || inkPoints != null) return false;
+        if (inkStrokes.Count == 0 || inkPoints != null) return false;
         inkVersion++; reading?.Cancel(); choosing?.Cancel();
         inkStrokes.RemoveAt(inkStrokes.Count - 1);
         inkPaper?.Children.Remove(inkShapes[^1]); inkShapes.RemoveAt(inkShapes.Count - 1);
@@ -400,7 +442,7 @@ public sealed partial class MainView
     // Reading starts on a worker thread as soon as the pen is lifted.
     private void BeginReading()
     {
-        if (!handwriting || inkStrokes.Count == 0 || recognizerLoad == null || readingVersion == inkVersion && readingTask != null) return;
+        if (inkStrokes.Count == 0 || recognizerLoad == null || readingVersion == inkVersion && readingTask != null) return;
         reading?.Cancel();
         var source = reading = new CancellationTokenSource();
         var page = SheetPage(); var strokes = inkStrokes.ToArray(); var load = recognizerLoad;
@@ -414,7 +456,7 @@ public sealed partial class MainView
 
     private async Task FinishReadingAsync()
     {
-        if (!handwriting || inkStrokes.Count == 0 || inkPoints != null) return;
+        if (inkStrokes.Count == 0 || inkPoints != null) return;
         BeginReading();
         if (readingTask == null) return;
         int version = inkVersion; var task = readingTask;
@@ -428,10 +470,12 @@ public sealed partial class MainView
             return;
         }
         // The hand went on, or the sheet was put away, while the model was reading.
-        if (version != inkVersion || !handwriting || inkSheet == null) return;
+        if (version != inkVersion || inkSheet == null) return;
         if (!result.Success)
         {
-            notification = "没有认出这个算式。可以接着写、改写，或按 DEL 撤回最后一笔。"; UpdateStatus();
+            notification = result.Unwritable ? "纸上已有的算式手写读不了。按 AC 清空，或把它整个划掉，就可以接着写。"
+                : "没有认出这个算式。可以接着写、改写，或按 DEL 撤回最后一笔。";
+            UpdateStatus();
             return;
         }
         var page = readPage; var strokes = readStrokes;
@@ -451,14 +495,16 @@ public sealed partial class MainView
         HandwritingReading others;
         try
         {
-            others = await Task.Run(async () =>
+            var work = Task.Run(async () =>
             {
                 var recognizer = await load;
                 return HandwritingReader.Read(page, strokes, (picture, request) => recognizer.Recognize(picture, request, source.Token), also: 2);
             }, source.Token);
+            choosingTask = work;
+            others = await work;
         }
         catch (Exception ex) when (ex is OperationCanceledException or Microsoft.ML.OnnxRuntime.OnnxRuntimeException or IOException or InvalidDataException or InvalidOperationException) { return; }
-        if (version != inkVersion || !handwriting || workspace.Session.Draft != chosen || !others.Success) return;
+        if (version != inkVersion || workspace.Session.Draft != chosen || !others.Success) return;
         sheetReadings = others.Alternatives.Prepend(others.Source).Where(reading => reading != chosen).Distinct().Take(2).ToList();
         sheetReadingsFor = chosen;
         RenderStrip();
@@ -535,54 +581,100 @@ public sealed partial class MainView
         : Math.Max(40, (across ? inkSheet.ActualWidth : inkSheet.ActualHeight - TitleInset) - 2 * SheetLayout.Margin) / inkView.ScaleX;
 
     // Draws the formula of the draft on the sheet, with its value or its result below.
-    private void RenderSheet()
+    private bool RenderSheet()
     {
-        if (!handwriting || inkSheet == null || inkSheet.ActualWidth <= 0) return;
+        if (inkSheet == null || inkPaper == null) return true;
         string source = workspace.Session.Draft;
-        if (sheetHint == null)
-        {
-            sheetHint = Text("在这里手写算式\n滚轮或双指缩放，右键或双指拖动纸面，双击复位", 13 * layout.ChromeScale, true);
-            sheetHint.IsHitTestVisible = false; Canvas.SetLeft(sheetHint, 24);
-            inkSheet.Children.Insert(0, sheetHint);
-        }
-        // In the middle of the paper that can be written on, under the title bar.
-        Canvas.SetTop(sheetHint, Math.Max(0, TitleInset + (inkSheet.ActualHeight - TitleInset) / 2 - 16));
-        sheetHint.Visibility = source.Length == 0 && inkStrokes.Count == 0 && inkPoints == null ? Visibility.Visible : Visibility.Collapsed;
-        if (sheetFormula == null)
-        {
-            sheetFormula = new FormulaView { IsHitTestVisible = false };
-            inkPaper!.Children.Add(sheetFormula);
-        }
-        try
-        {
-            if (source.Length == 0 || !ExpressionPreview.IsMathCandidate(source)) { sheetFormula.Visibility = Visibility.Collapsed; sheetPlacement = null; }
-            else
+        double height = WritingHeight();
+        ShowWelcome();
+        bool formula = false;
+        if (source.Length > 0 && height > 0 && ExpressionPreview.IsMathCandidate(source))
+            try
             {
-                string latex = SheetLatex(source);
-                // A formula that came from the keypad, or from before the mode was entered,
-                // stands at the left, a little larger than on the paper.
-                if (sheetPlacement == null)
+                var preview = ExpressionPreview.Create(source, workspace.Session.Mode == CalculationMode.Symbolic);
+                string latex = preview.Formula.Latex;
+                // A formula that has no place yet came from the keys, or took the place of another:
+                // it stands at the left of the paper that shows.
+                bool homed = sheetPlacement == null;
+                if (sheetPlacement is not { } place)
                 {
                     var unit = new FormulaView();
-                    unit.SetFormula(latex, SheetBaseSize, SystemColor("labelColor"), SystemColor("controlAccentColor"), SlotColor());
-                    var corner = OnPaper(new Windows.Foundation.Point(24, TitleInset + (inkSheet.ActualHeight - TitleInset) * .45));
-                    double height = HandwritingPlacement.InkBox(unit.Layout!).Height * 1.3;
-                    sheetPlacement = HandwritingPlacement.Place(unit.Layout!, SheetBaseSize,
-                        new InkBounds(corner.X, corner.Y - height / 2, corner.X + 1, corner.Y + height / 2), RoomOnPaper(true), RoomOnPaper(false));
+                    unit.SetFormula(latex, SheetBaseSize * HandwritingPlacement.HomeScale, SystemColor("labelColor"), SystemColor("controlAccentColor"), SlotColor());
+                    var view = viewTween.IsEnabled ? tweenTo : new SheetView(inkView.ScaleX, inkView.TranslateX, inkView.TranslateY);
+                    if (restView is { } rest && fittedScale is { } fitted && Math.Abs(fitted - view.Scale) < 1e-6)
+                    {
+                        view = rest; fittedScale = null; restView = null;
+                        MoveView(rest);
+                    }
+                    sheetPlacement = place = HandwritingPlacement.Home(unit.Layout!, SheetBaseSize, view, height, TitleInset);
                 }
-                var place = sheetPlacement.Value;
-                bool changed = sheetFormula.Latex != latex || sheetFormula.Visibility != Visibility.Visible || pendingMorph != null;
-                sheetFormula.Visibility = Visibility.Visible;
-                sheetFormula.SetFormula(latex, place.FontSize, SystemColor("labelColor"), SystemColor("controlAccentColor"), SlotColor(),
-                    animate: changed && pendingMorph == null, morph: pendingMorph);
+                var before = sheetFormula?.Layout;
+                bool keep = !homed && before != null && pendingMorph == null && sheetPlacement == shownPlacement;
+                if (sheetFormula == null)
+                {
+                    sheetFormula = new FormulaView { IsHitTestVisible = false };
+                    sheetFormula.LayoutUpdated += (_, _) => PositionInputBridge();
+                    inkPaper.Children.Add(sheetFormula);
+                }
+                if (sheetFormula.Latex != latex || before == null || pendingMorph != null || sheetPlacement != shownPlacement)
+                {
+                    sheetFormula.SetFormula(latex, place.FontSize, SystemColor("labelColor"), SystemColor("controlAccentColor"), SlotColor(),
+                        animate: pendingMorph == null && !(homed && before != null), morph: pendingMorph, keepLine: keep);
+                    if (keep) sheetPlacement = place = HandwritingPlacement.Keep(place, before!, sheetFormula.Layout!);
+                    caretMap = null;
+                }
                 // The origin of the layout lies three units inside the view.
                 Canvas.SetLeft(sheetFormula, place.X - 3); Canvas.SetTop(sheetFormula, place.Y - 3);
+                shownPlacement = sheetPlacement;
+                caretMap ??= new FormulaCaretMap(source, preview.Formula, sheetFormula.Layout!);
+                formula = true;
             }
+            catch (Exception ex) when (ex is TexParseException or MathException or ArgumentException or InvalidOperationException) { System.Diagnostics.Debug.WriteLine(ex); }
+        if (!formula && sheetFormula != null)
+        {
+            inkPaper.Children.Remove(sheetFormula);
+            sheetFormula = null; shownPlacement = null; caretMap = null;
         }
-        catch (Exception ex) when (ex is TexParseException or MathException or ArgumentException or InvalidOperationException) { sheetFormula.Visibility = Visibility.Collapsed; }
+        if (source.Length == 0) sheetPlacement = null;
         RenderStrip();
+        return formula || source.Length == 0 || height <= 0;
     }
 
+    private double StripLine()
+    {
+        if (stripLineType != layout.FormulaScale)
+        {
+            var unit = new FormulaView();
+            unit.SetFormula("= 0", 24 * layout.FormulaScale, SystemColor("labelColor"), SystemColor("controlAccentColor"), SlotColor());
+            stripLine = unit.Height; stripLineType = layout.FormulaScale;
+        }
+        return stripLine;
+    }
+
+    private double WritingHeight()
+    {
+        double frame = sheetFrame is { ActualHeight: > 0 } laid ? laid.ActualHeight : formulaStage.ActualHeight;
+        return frame <= 0 || !showPreview || sheetStrip == null ? frame
+            : frame - StripLine() - sheetStrip.Padding.Top - sheetStrip.Padding.Bottom - sheetStrip.BorderThickness.Top;
+    }
+
+    private void ShowWelcome()
+    {
+        if (inkSheet == null) return;
+        if (sheetWelcome != null) { inkSheet.Children.Remove(sheetWelcome); sheetWelcome = null; }
+        if (workspace.Session.Draft.Length > 0 || inkStrokes.Count > 0 || inkPoints != null) return;
+        double height = WritingHeight();
+        sheetWelcome = new StackPanel { Spacing = 12, IsHitTestVisible = false };
+        var prompt = Text("写下一个算式…", 26 * layout.FormulaScale, true);
+        prompt.FontWeight = Microsoft.UI.Text.FontWeights.Light;
+        prompt.Foreground = SystemBrush("placeholderTextColor");
+        sheetWelcome.Children.Add(prompt);
+        sheetWelcome.Children.Add(Text(HandwritingAvailable ? "键盘、按键、手写都可以" : "键盘、按键都可以", 12 * layout.ChromeScale, true));
+        sheetWelcome.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Canvas.SetLeft(sheetWelcome, HandwritingPlacement.HomeLeft);
+        Canvas.SetTop(sheetWelcome, Math.Max(0, HandwritingPlacement.HomeLine(SheetBaseSize, height, TitleInset) - sheetWelcome.DesiredSize.Height / 2));
+        inkSheet.Children.Insert(0, sheetWelcome);
+    }
 
     // The strip under the paper holds what does not belong to the writing: the value of the
     // formula at its left and, at its right, the other readings; these take a line of their
@@ -591,11 +683,25 @@ public sealed partial class MainView
     // smaller, a result too wide is scrolled.
     private void RenderStrip()
     {
-        if (!handwriting || sheetStrip == null || sheetFrame == null || sheetFrame.ActualWidth <= 0) return;
+        if (sheetStrip == null || sheetFrame == null || sheetFrame.ActualWidth <= 0) return;
         // The other readings belong to the formula as it was read: any other change of it puts them away.
         if (sheetReadingsFor != workspace.Session.Draft) { sheetReadings.Clear(); sheetReadingsFor = null; }
-        double type = layout.FormulaScale, line = 24 * type * 1.5;
+        bool formula = sheetFormula != null;
+        double type = layout.FormulaScale, chrome = layout.ChromeScale;
         double available = Math.Max(0, sheetFrame.ActualWidth - sheetStrip.Padding.Left - sheetStrip.Padding.Right);
+        // The value while the formula is being written, fainter; the result once it was asked for.
+        var value = !formula ? null : workspace.DisplayResult ?? (showPreview ? workspace.Preview : null);
+        bool solved = formula && workspace.DisplayResult != null;
+        double shown = 0;
+        if (SheetFormulaBox() is { } box && sheetPlacement is { } place)
+        {
+            double scale = viewTween.IsEnabled ? tweenTo.Scale : inkView.ScaleX;
+            if (solved && scale <= 1) scale = Math.Min(scale, SheetLayout.Readable(place.FontSize, ReadableType * type));
+            shown = box.Height * scale;
+        }
+        double most = SheetLayout.StripLimit(sheetFrame.ActualHeight, TitleInset, shown, solved) - sheetStrip.Padding.Top - sheetStrip.Padding.Bottom - 2;
+        string key = string.Join("|", workspace.Session.Draft, workspace.Session.Mode, value?.Code, solved, showSteps, showPreview, workspace.IsDecimalResult,
+            formula, type, chrome, Math.Round(available), string.Join(",", sheetReadings));
         var choices = Choices();
         double choicesWidth = 0, choicesHeight = 0;
         if (choices != null)
@@ -603,9 +709,6 @@ public sealed partial class MainView
             choices.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
             choicesWidth = choices.DesiredSize.Width; choicesHeight = choices.DesiredSize.Height;
         }
-        // The value while the formula is being written, fainter; the result once it was asked for.
-        var value = workspace.DisplayResult ?? (showPreview ? workspace.Preview : null);
-        bool solved = workspace.DisplayResult != null;
         FormulaView? Result(double size)
         {
             if (value == null) return null;
@@ -619,42 +722,149 @@ public sealed partial class MainView
             }
             catch (Exception ex) when (ex is TexParseException or ArgumentException or InvalidOperationException) { return null; }
         }
-        double size = (solved ? 30 : 24) * type;
+        double size = (solved ? 36 : 24) * type;
         var result = Result(size);
+        Button? format = null;
+        if (solved && workspace.CanToggleResultFormat)
+        {
+            string help = workspace.IsDecimalResult ? "显示精确结果" : "显示小数结果";
+            format = Button(workspace.IsDecimalResult ? "精确" : "小数", ToggleResultFormat, help);
+            format.Content = Text(workspace.IsDecimalResult ? "精确" : "小数", 11 * chrome, true);
+            format.Padding = new Thickness(10, 10, 0, 10);
+            ToolTipService.SetToolTip(format, help + " · 不重新计算");
+            format.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            available = Math.Max(0, available - format.DesiredSize.Width);
+        }
         bool beside = choices == null || SheetLayout.Beside(result?.Width ?? 0, choicesWidth, available);
-        // The strip takes less than half of the sheet: the paper is what the sheet is for.
-        double limit = Math.Max(line, sheetFrame.ActualHeight * .45 - (beside ? 0 : choicesHeight + 6));
-        if (result != null && result.Height > limit) result = Result(size * SheetLayout.ResultScale(result.Height, limit)) ?? result;
+        var notes = solved ? Notes(value!, 12 * chrome, available) : null;
+        double notesHeight = 0;
+        if (notes != null)
+        {
+            notes.Measure(new Windows.Foundation.Size(available, double.PositiveInfinity));
+            notesHeight = notes.DesiredSize.Height;
+        }
+        // The strip takes less than half of the sheet while it is written on: the paper is what the sheet is for.
+        double limit = Math.Max(StripLine(), most - notesHeight - (beside ? 0 : choicesHeight + 6));
+        var steps = solved && showSteps ? Steps(22 * type) : null;
+        double stepsHeight = 0;
+        if (steps != null)
+        {
+            steps.Measure(new Windows.Foundation.Size(available, double.PositiveInfinity));
+            stepsHeight = steps.DesiredSize.Height + 4;
+        }
+        if (result != null && SheetLayout.ResultScale(result.Height, limit, stepsHeight) is < 1 and var smaller) result = Result(size * smaller) ?? result;
 
-        var content = new Grid();
+        ScrollViewer? answer = null;
+        var content = new Grid { MinHeight = StripLine() };
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        for (int row = 0; row < 4; row++) content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        if (steps != null)
+        {
+            double room = SheetLayout.StepsRoom(limit, (result?.Height ?? 0) + 4, StripLine());
+            FrameworkElement lines = steps;
+            if (steps.DesiredSize.Height > room)
+            {
+                // The steps that have no room are scrolled: the last of them, which the result follows, shows.
+                var scroller = new ScrollViewer
+                {
+                    Content = steps, MaxHeight = room, HorizontalScrollMode = ScrollMode.Disabled,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                };
+                void ToTheLast() => scroller.ChangeView(null, scroller.ScrollableHeight, null, true);
+                scroller.Loaded += (_, _) => ToTheLast();
+                scroller.SizeChanged += (_, _) => ToTheLast();
+                lines = scroller;
+                key += "|" + Math.Round(room);
+            }
+            lines.Margin = new Thickness(0, 2, 0, 2);
+            Grid.SetRow(lines, 1); Grid.SetColumnSpan(lines, 3);
+            content.Children.Add(lines);
+        }
         if (result != null)
         {
             var scroll = FormulaLine(result);
             scroll.HorizontalAlignment = HorizontalAlignment.Left; scroll.VerticalAlignment = VerticalAlignment.Center; scroll.MaxHeight = limit;
             if (result.Height > limit) { scroll.VerticalScrollMode = ScrollMode.Enabled; scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto; }
-            Grid.SetRow(scroll, 1);
+            Grid.SetRow(scroll, 2);
             content.Children.Add(scroll);
+            if (solved) answer = scroll;
+            key += "|" + Math.Round(result.Height) + "|" + Math.Round(Math.Min(result.Height, limit));
+        }
+        if (format != null)
+        {
+            format.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetRow(format, 2); Grid.SetColumn(format, 2);
+            content.Children.Add(format);
         }
         if (choices != null)
         {
             FrameworkElement row = choicesWidth > available ? FormulaLine(choices) : choices;
             row.VerticalAlignment = VerticalAlignment.Center;
-            if (!beside) { Grid.SetColumnSpan(row, 2); row.HorizontalAlignment = HorizontalAlignment.Left; row.Margin = new Thickness(0, 0, 0, 6); }
+            if (!beside) { Grid.SetColumnSpan(row, 3); row.HorizontalAlignment = HorizontalAlignment.Left; row.Margin = new Thickness(0, 0, 0, 6); }
             else
             {
-                Grid.SetRow(row, 1);
+                Grid.SetRow(row, 2);
                 if (result == null) row.HorizontalAlignment = HorizontalAlignment.Left;
                 else { Grid.SetColumn(row, 1); row.Margin = new Thickness(SheetLayout.Gap, 0, 0, 0); }
             }
             content.Children.Add(row);
         }
+        if (notes != null)
+        {
+            Grid.SetRow(notes, 3); Grid.SetColumnSpan(notes, 3);
+            content.Children.Add(notes);
+        }
+        key += "|" + beside;
+        if (key == stripKey && sheetStrip.Child != null) return;
+        stripKey = key;
+        resultFormulaScroll = answer;
         sheetStrip.Child = content;
         // With nothing to hold, the strip is not there: the paper has the whole sheet.
-        sheetStrip.Visibility = result != null || choices != null ? Visibility.Visible : Visibility.Collapsed;
+        sheetStrip.Visibility = formula && (showPreview || solved) || choices != null ? Visibility.Visible : Visibility.Collapsed;
+        if (answer != null) Rise(answer, value!.Code);
+    }
+
+    private string? stripKey;
+    private double stripLine, stripLineType;
+
+    private StackPanel? Steps(double size)
+    {
+        if (workspace.Content?.Calculation is not { } calculation || sheetFormula == null) return null;
+        var lines = new StackPanel { Spacing = 2 };
+        try
+        {
+            var formatter = new ExpressionTexFormatter();
+            string? final = workspace.Result is { } answer ? formatter.Format(answer.Expression, true, true).Latex : null;
+            string previous = sheetFormula.Latex;
+            foreach (var step in calculation.Steps)
+            {
+                string latex = formatter.Format(step, true, true).Latex;
+                // The shared calculation trace includes the final value.
+                // Show it once, in the larger final-result row below.
+                if (latex == final || latex == previous) continue;
+                previous = latex;
+                lines.Children.Add(FormulaLine(NewFormula("= " + latex, size, true)));
+                if (lines.Children.Count == 12) break;
+            }
+        }
+        catch (Exception ex) when (ex is TexParseException or ArgumentException or InvalidOperationException) { }
+        return lines.Children.Count == 0 ? null : lines;
+    }
+
+    private StackPanel? Notes(CalculationValue result, double size, double width)
+    {
+        var notes = new StackPanel { Spacing = 2 };
+        void Add(string text)
+        {
+            var note = Text(text, size, true);
+            note.TextWrapping = TextWrapping.Wrap; note.MaxWidth = width;
+            notes.Children.Add(note);
+        }
+        if (result.Conditions.Count > 0) Add("条件 · " + string.Join("；", result.DisplayConditions));
+        if (result.UsesFixedRadians) Add("结果中的三角函数保留原角度含义");
+        return notes.Children.Count == 0 ? null : notes;
     }
 
     // The other readings, as small formulas to press.
@@ -696,9 +906,17 @@ public sealed partial class MainView
     private void RevealFormula(bool typing)
     {
         if (inkSheet == null || inkSheet.ActualWidth <= 0 || inkPoints != null || inkStrokes.Count > 0 || panPointer != null || pinch != null) return;
-        if (SheetFormulaBox() is not { } box) return;
+        if (SheetFormulaBox() is not { } box || sheetPlacement is not { } place) return;
         var from = viewTween.IsEnabled ? tweenTo : new SheetView(inkView.ScaleX, inkView.TranslateX, inkView.TranslateY);
-        MoveView(SheetLayout.Reveal(from, inkSheet.ActualWidth, inkSheet.ActualHeight, box, typing ? sheetCaretX : null, TitleInset));
+        bool fitted = fittedScale is { } scale && Math.Abs(scale - from.Scale) < 1e-6;
+        double smallest = SheetLayout.Readable(place.FontSize, ReadableType * layout.FormulaScale);
+        var caret = typing ? sheetCaret : null;
+        var to = SheetLayout.Reveal(from, inkSheet.ActualWidth, inkSheet.ActualHeight, box, caret, TitleInset, smallest, fitted);
+        if (fitted && restView is { } rest && SheetLayout.Reveal(rest, inkSheet.ActualWidth, inkSheet.ActualHeight, box, caret, TitleInset, smallest) == rest) to = rest;
+        else if (!fitted && to.Scale < from.Scale - 1e-6) restView = from;
+        if (fitted || Math.Abs(to.Scale - from.Scale) > 1e-6) fittedScale = to.Scale < 1 ? to.Scale : null;
+        if (fittedScale == null) restView = null;
+        MoveView(to);
     }
 
     // Moves the view over a moment, so that the eye can follow the paper.
@@ -716,23 +934,5 @@ public sealed partial class MainView
         double t = Math.Min(1, System.Diagnostics.Stopwatch.GetElapsedTime(tweenStarted).TotalMilliseconds / 180), eased = 1 - Math.Pow(1 - t, 3);
         SetView(tweenFrom.Scale + (tweenTo.Scale - tweenFrom.Scale) * eased, tweenFrom.X + (tweenTo.X - tweenFrom.X) * eased, tweenFrom.Y + (tweenTo.Y - tweenFrom.Y) * eased);
         if (t >= 1) viewTween.Stop();
-    }
-
-    // The three ways to enter a formula; the one that is not in plain sight is a link.
-    private TextBlock InputWays(double size)
-    {
-        var line = Text("", size, true);
-        if (!HandwritingAvailable)
-        {
-            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "键盘、按键都可以" });
-            return line;
-        }
-        line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "键盘、按键、" });
-        var link = new Microsoft.UI.Xaml.Documents.Hyperlink { Foreground = SystemBrush("controlAccentColor") };
-        link.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "手写" });
-        link.Click += (_, _) => ToggleHandwriting();
-        line.Inlines.Add(link);
-        line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "都可以" });
-        return line;
     }
 }

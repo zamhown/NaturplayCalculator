@@ -165,7 +165,9 @@ public sealed partial class MainView
                 "Naturplay Calculator", "按你思考的方式书写数学。",
                 "数值模式用于近似计算；符号模式保留精确分数、根式和字母变量。精确结果旁的“小数／精确”只切换显示，不改变 Ans 或历史。",
                 "按光标位置输入。√、sin 先打开参数位置；平方、阶乘作用于左侧操作数。÷ 保持行内除法，分数图标打开上下排列的分数模板。省略乘号先组成一个因子：6÷2(1+2)=1；明确输入 × 则 6÷2×(1+2)=9。",
-                "← → 沿公式移动，↑ ↓ 在分子／分母、底数／指数或矩阵同列间移动。直接点按公式定位，拖动或 ⇧方向键选择；跨越结构时选择完整运算项。当前输入区域使用主文字色。工具栏的折箭头或 ⌥→ 退出结构；⌥← 返回结构之前。2nd 后按方向键也可跳出结构。右括号只关闭括号或函数。",
+                (HandwritingAvailable ? "纸面可以直接手写：用鼠标、手指或笔写下算式，停笔片刻它就变成排版好的算式，之后可以接着写、写进空位、划掉或改写。手写、按键和键盘随时混用，DEL 先撤回还没识别的最后一笔。" : "")
+                    + OnWindows("双指滑动或右键拖动移动纸面，捏合或按住 ⌘ 滑动缩放，双击复位；右键点按打开公式菜单。", "滚轮或双指捏合缩放纸面，右键、中键或双指拖动，双击复位；右键点按打开公式菜单。"),
+                "← → 沿公式移动，↑ ↓ 在分子／分母、底数／指数或矩阵同列间移动。直接点按公式定位，" + (HandwritingAvailable ? "⇧方向键或按住 ⇧ 拖动选择" : "拖动或 ⇧方向键选择") + "；跨越结构时选择完整运算项。当前输入区域使用主文字色。工具栏的折箭头或 ⌥→ 退出结构；⌥← 返回结构之前。2nd 后按方向键也可跳出结构。右括号只关闭括号或函数。",
                 "结果后 ← 从原式末尾编辑，→ 从开头编辑；长结果优先左右滚动，点原式或 ⌘L 可编辑。↑ ↓ 查看历史。长按方向按钮连续移动，中央羽毛打开说明。",
                 "2nd 只作用于下一次按键；(-) 输入负数前缀。DEL 删除字符、完整函数名或空模板。含 Ans 的算式连续按 =，会用最新结果继续计算。错误旁的“定位”可回到出错位置。⌘Z 撤销，⇧⌘Z 重做。",
                 "1/3 + 1/6  →  1/2\nsqrt(8)  →  2√2\n(a+b)^2  →  a²+2ab+b²",
@@ -247,11 +249,13 @@ public sealed partial class MainView
                 }
                 finally { dialogOpen = false; }
                 workspace.Dispose(); workspace = new Presentation.CalculatorWorkspace(imported);
+                sheetPlacement = null;
                 SyncInput(); Refresh(); QueueSave();
             }
             else
             {
                 if (text.Length > JSON.MaxInputLength) throw new IOException("文档超过 256 KiB 限制。");
+                sheetPlacement = null;
                 workspace.Edit(SourceCanonicalizer.Normalize(text), Presentation.WorkspaceEditContext.NewCalculation); SyncInput(); await CalculateAsync();
             }
         }
@@ -289,6 +293,7 @@ public sealed partial class MainView
         if (string.IsNullOrWhiteSpace(expression)) return;
         if (!loaded) { pendingExpression = expression; return; }
         if (dialogOpen || nativePickerOpen) return;
+        sheetPlacement = null;
         workspace.Edit(SourceCanonicalizer.Normalize(expression), Presentation.WorkspaceEditContext.NewCalculation); SyncInput(); _ = CalculateAsync();
     }
 

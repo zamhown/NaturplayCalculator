@@ -75,14 +75,17 @@ public sealed partial class FormulaView
     partial void InitializeCanvas();
 
     public void SetFormula(string latex, double size, Windows.UI.Color foreground, Windows.UI.Color insertion, Windows.UI.Color emptySlot,
-        FormulaView? transitionFrom = null, bool animate = false, bool preserveVerticalCenter = false, Func<FormulaFrame, FormulaTransition?>? morph = null)
+        FormulaView? transitionFrom = null, bool animate = false, bool preserveVerticalCenter = false, Func<FormulaFrame, FormulaTransition?>? morph = null,
+        bool keepLine = false)
     {
         // Snapshot an interrupted animation before replacing its layout. Fast
         // input therefore continues from the visible frame, not an old endpoint.
         var previous = transitionFrom?.CurrentFrame() ?? CurrentFrame();
+        double? line = keepLine ? Layout?.Baseline : null;
         animationTimer.Stop(); transition = null;
         Latex = latex;
         Layout = new TexLayoutEngine(Faces).Render(latex, size);
+        if (line is { } before) previous = previous?.Transform(1, 0, Layout.Baseline - before);
         frame = FormulaFrame.FromLayout(Layout);
         // Static key faces draw placeholder frames and fraction bars on whole pixels.
         hasPlaceholder = FitToInk && Layout.Commands.Any(command => command.Kind == TexDrawKind.Rule || command.Kind == TexDrawKind.Polyline && command.Text == "□");

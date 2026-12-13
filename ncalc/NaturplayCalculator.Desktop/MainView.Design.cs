@@ -89,13 +89,6 @@ public sealed partial class MainView
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Disabled,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center
         };
-        var displayScroll = formulaScroll;
-        formulas.SizeChanged += (_, _) =>
-        {
-            if (workspace.Result != null) displayScroll.ChangeView(null, displayScroll.ScrollableHeight, null, true);
-            else EnsureFormulaCaretVisible();
-        };
-        displayScroll.SizeChanged += (_, _) => EnsureFormulaCaretVisible();
         BuildFormulaEditor(page);
         // Errors and completion messages appear only when needed, inside the
         // calculation display. There is no permanent status bar.
@@ -129,12 +122,6 @@ public sealed partial class MainView
         parentScopeSymbol.Width = parentScopeSymbol.Height = 20;
         modes.Children.Add(scopeAction);
         var context = Row(0); context.HorizontalAlignment = HorizontalAlignment.Right;
-        // Handwriting is a way of entering, like the two ways of calculating beside it: a word, not an icon.
-        handwritingButton = Button("手写", ToggleHandwriting, "手写输入：在纸面上用手指、笔或鼠标写算式");
-        handwritingButton.Content = Caption("手写"); handwritingButton.Padding = new Thickness(8, 6, 8, 6);
-        handwritingButton.Margin = new Thickness(6, 0, 0, 0);
-        handwritingButton.Visibility = HandwritingAvailable ? Visibility.Visible : Visibility.Collapsed;
-        modes.Children.Add(handwritingButton);
         angle = Button("RAD", () => { workspace.SetRadians(!workspace.Session.DraftUseRadians); Refresh(); QueueSave(); });
         angle.Padding = new Thickness(6, 6, 6, 6); context.Children.Add(angle);
         steps = Button("过程", () => { showSteps = !showSteps; UpdateModeButtons(); RenderFormulas(); SavePreferences(); }, "显示或隐藏计算过程");

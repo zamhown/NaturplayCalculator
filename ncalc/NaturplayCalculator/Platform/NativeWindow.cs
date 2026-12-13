@@ -43,6 +43,7 @@ internal static partial class NativeWindow
     public static bool IsCommandDown => Down(VirtualKey.Control);
     public static bool IsShiftDown => Down(VirtualKey.Shift);
     public static bool IsOptionDown => Down(VirtualKey.Menu);
+    public static (double Across, double Down)? ScrollDistance => null;
     /// <summary>WinUI reports virtual keys; <see cref="NativeKeyboard"/> resolves the layout's characters.</summary>
     public static string CurrentKeyText => "";
     private static bool Down(VirtualKey key) => (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) != 0;

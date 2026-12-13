@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -99,9 +100,28 @@ public class RecognitionResult
 /// at a time.</summary>
 public sealed class HandwritingRecognizer : IDisposable
 {
+    private const string TelemetrySwitch = "ORT_DISABLE_TELEMETRY";
+    [DllImport("libc", EntryPoint = "setenv")] private static extern int SetNativeVariable(IntPtr name, IntPtr value, int overwrite);
+    [DllImport("ucrtbase.dll", EntryPoint = "_putenv_s", CallingConvention = CallingConvention.Cdecl)] private static extern int SetRuntimeLibraryVariable(IntPtr name, IntPtr value);
+    private static readonly bool silent;
+
+    static HandwritingRecognizer()
+    {
+        Environment.SetEnvironmentVariable(TelemetrySwitch, "1");
+        IntPtr name = Marshal.StringToCoTaskMemUTF8(TelemetrySwitch), value = Marshal.StringToCoTaskMemUTF8("1");
+        try
+        {
+            if (OperatingSystem.IsWindows()) { SetRuntimeLibraryVariable(name, value); silent = true; }
+            else silent = SetNativeVariable(name, value, 1) == 0;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { silent = OperatingSystem.IsWindows(); }
+        finally { Marshal.FreeCoTaskMem(name); Marshal.FreeCoTaskMem(value); }
+    }
+
     private static readonly Lazy<bool> runtime = new(() =>
     {
         // The native library exists for 64-bit Windows, Linux and Apple silicon only.
+        if (!silent) return false;
         try { OrtEnv.Instance(); return true; }
         catch (Exception ex) when (ex is DllNotFoundException or TypeInitializationException or EntryPointNotFoundException
             or BadImageFormatException or OnnxRuntimeException) { return false; }
@@ -133,6 +153,7 @@ public sealed class HandwritingRecognizer : IDisposable
     {
         model ??= new HandwritingModel();
         if (!model.IsPresent) throw new FileNotFoundException("The handwriting model is not installed.", model.PathOf(HandwritingModel.EncoderFile));
+        if (!silent) throw new PlatformNotSupportedException("The runtime of the model cannot be kept from reporting here.");
         (tokens, start, end) = ReadVocabulary(model.PathOf(HandwritingModel.VocabularyFile));
         caretTokens = Enumerable.Range(0, tokens.Length).Where(i => tokens[i] is { } text && text.TrimStart().StartsWith('^')).ToArray();
         bareCaret = Array.IndexOf(tokens, "^");

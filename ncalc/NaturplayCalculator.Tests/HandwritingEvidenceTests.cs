@@ -207,4 +207,45 @@ public sealed class HandwritingReaderEvidenceTests
             Writes(request => asked = request, "2+7"));
         Assert.Equal(0, asked!.Superscripts);
     }
+
+    [Fact]
+    public void APageWhosePrintCannotBeWrittenIsNotGivenToTheModel()
+    {
+        var layout = Print("5 nPr 3");
+        var box = HandwritingPlacement.InkBox(layout);
+        var seven = Line((box.Right + 20, box.Top), (box.Right + 50, box.Top), (box.Right + 30, box.Bottom));
+        bool asked = false;
+        var reading = HandwritingReader.Read(new HandwritingPage { Layout = layout }, new[] { seven }, Writes(_ => asked = true, "7"));
+        Assert.False(asked);
+        Assert.False(reading.Success);
+        Assert.True(reading.Unwritable);
+        Assert.Single(reading.Ink);
+        var misread = HandwritingReader.Read(new HandwritingPage { Layout = Print("12+38") }, new[] { Line((400, 0), (430, 0), (410, 60)) }, Writes(_ => { }, "12+39"));
+        Assert.False(misread.Success);
+        Assert.False(misread.Unwritable);
+    }
+
+    [Fact]
+    public void OnceSuchPrintIsCrossedOutThePageIsReadAgain()
+    {
+        var layout = Print("5 nPr 3");
+        InkStroke Through(string symbol)
+        {
+            var glyph = layout.Commands.Single(c => c.Text == symbol).Bounds;
+            return Line((glyph.X - 2, glyph.Y + glyph.Height / 2), (glyph.Right + 2, glyph.Y + glyph.Height / 2 + .5));
+        }
+        var box = HandwritingPlacement.InkBox(layout);
+        var seven = Line((box.Right + 20, box.Top), (box.Right + 50, box.Top), (box.Right + 30, box.Bottom));
+        bool asked = false;
+        var reading = HandwritingReader.Read(new HandwritingPage { Layout = layout }, new[] { Through("A"), Through("3"), Through("5"), seven }, Writes(_ => asked = true, "7"));
+        Assert.True(asked);
+        Assert.True(reading.Success);
+        Assert.Equal("7", reading.Source);
+        Assert.Equal(3, reading.Erased.Count);
+        asked = false;
+        var partly = HandwritingReader.Read(new HandwritingPage { Layout = layout }, new[] { Through("A"), seven }, Writes(_ => asked = true, "7"));
+        Assert.True(asked);
+        Assert.False(partly.Success);
+        Assert.False(partly.Unwritable);
+    }
 }

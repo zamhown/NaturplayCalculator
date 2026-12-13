@@ -8,6 +8,7 @@ using NaturplayCalculator.Desktop.Controls;
 using NaturplayCalculator.Expressions;
 using NaturplayCalculator.Input;
 using NaturplayCalculator.Presentation;
+using NaturplayCalculator.Presentation.Handwriting;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.System;
@@ -35,6 +36,7 @@ public sealed partial class MainView
         ResetFormulaSelection(); composing = false; compositionField = null;
         formulaStage = new Grid { Background = TransparentBrush() };
         formulaStage.Children.Add(formulaScroll!);
+        BuildSheet();
         inputBridge = new Canvas { IsHitTestVisible = false };
         formulaStage.Children.Add(inputBridge);
         display.Children.Add(formulaStage);
@@ -59,22 +61,9 @@ public sealed partial class MainView
             Padding = new Thickness(4, 2, 4, 2), CornerRadius = new CornerRadius(4), Visibility = Visibility.Collapsed
         };
         inputBridge.Children.Add(compositionPreview);
-        // The stage survives formula rerenders (including resuming a result),
-        // so pointer capture remains valid throughout a drag selection.
         formulaStage.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnFormulaPointerPressed), handledEventsToo: true);
-        formulaStage.PointerMoved += OnFormulaPointerMoved;
-        formulaStage.PointerReleased += (_, e) =>
-        {
-            if (dragPointer != e.Pointer.PointerId) return;
-            dragPointer = null; dragAnchor = null; formulaStage.ReleasePointerCapture(e.Pointer);
-        };
-        formulaStage.PointerCaptureLost += (_, _) => { dragPointer = null; dragAnchor = null; };
         formulaStage.SizeChanged += (_, _) => PositionInputBridge();
-        formulaScroll!.ViewChanged += (_, _) => PositionInputBridge();
         formulaStage.ContextFlyout = FormulaNavigationMenu();
-        // The stage was built anew: the sheet for handwriting lies on the new one.
-        inkSheet = null;
-        if (handwriting) ShowInkSheet();
     }
 
     private TextBox CreateInputBridge(string name)
@@ -110,7 +99,7 @@ public sealed partial class MainView
         composing = true; compositionField = field;
         compositionGeneration++;
         compositionText.Text = ""; compositionPreview.Visibility = Visibility.Visible;
-        inputFormula?.ShowCaret(null);
+        sheetFormula?.ShowCaret(null);
         PositionInputBridge();
     }
 
@@ -130,11 +119,11 @@ public sealed partial class MainView
         if (inputBridge == null || input == null || formulaInput == null) return;
         // Keep the last candidate anchor until the replacement formula has
         // completed layout; do not briefly jump back to the empty-state origin.
-        if (inputFormula is { IsLoaded: false }) return;
+        if (sheetFormula is { IsLoaded: false }) return;
         var field = ActiveInput;
-        Rect bounds = new(22, Math.Max(18, formulaStage.ActualHeight / 2 - 16), 2, 32);
-        if (inputFormula is { IsLoaded: true } && formulaCaret != null)
-            bounds = inputFormula.TransformToVisual(inputBridge).TransformBounds(inputFormula.CaretBounds(formulaCaret.Geometry));
+        Rect bounds = new(HandwritingPlacement.HomeLeft, Math.Max(18, HandwritingPlacement.HomeLine(SheetBaseSize, WritingHeight(), TitleInset) - 16), 2, 32);
+        if (sheetFormula is { IsLoaded: true } && formulaCaret != null)
+            bounds = sheetFormula.TransformToVisual(inputBridge).TransformBounds(sheetFormula.CaretBounds(formulaCaret.Geometry));
         field.Width = 2; field.Height = Math.Max(24, bounds.Height);
         Canvas.SetLeft(field, Math.Clamp(bounds.X, 0, Math.Max(0, formulaStage.ActualWidth - 2)));
         Canvas.SetTop(field, Math.Clamp(bounds.Y, 0, Math.Max(0, formulaStage.ActualHeight - field.Height)));
@@ -151,32 +140,11 @@ public sealed partial class MainView
 
     private void OnFormulaPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (handwriting || dialogOpen || composing || !e.GetCurrentPoint(formulaStage).Properties.IsLeftButtonPressed) return;
+        if (formulaScroll?.Visibility != Visibility.Visible || dialogOpen || composing || !e.GetCurrentPoint(formulaStage).Properties.IsLeftButtonPressed) return;
         for (var element = e.OriginalSource as DependencyObject; element != null && element != formulaStage; element = VisualTreeHelper.GetParent(element))
             if (element is ScrollBar or ButtonBase) return;
-        if (inputFormula == null || caretMap == null)
-        {
-            ActiveInput.Focus(FocusState.Pointer);
-            if (sourceFallback != null) _ = ShowSourceEditorAsync();
-            e.Handled = true; return;
-        }
-        var point = e.GetCurrentPoint(inputFormula).Position;
-        var slot = caretMap.FromGeometry(inputFormula.HitTest(point.X, point.Y));
-        if (Pressed(VirtualKey.Shift) && formulaCaret != null)
-            SelectFormulaRange(selectionAnchor ?? formulaCaret, slot);
-        else SelectFormulaCaret(slot);
-        dragAnchor = selectionAnchor ?? formulaCaret;
-        dragPointer = e.Pointer.PointerId;
-        formulaStage.CapturePointer(e.Pointer);
-        e.Handled = true;
-    }
-
-    private void OnFormulaPointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (dragPointer != e.Pointer.PointerId || dragAnchor == null || caretMap == null || inputFormula == null) return;
-        var point = e.GetCurrentPoint(inputFormula).Position;
-        var slot = caretMap.FromGeometry(inputFormula.HitTest(point.X, point.Y));
-        SelectFormulaRange(dragAnchor, slot);
+        ActiveInput.Focus(FocusState.Pointer);
+        if (sourceFallback != null) _ = ShowSourceEditorAsync();
         e.Handled = true;
     }
 

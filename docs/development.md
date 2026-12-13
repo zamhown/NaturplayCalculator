@@ -81,6 +81,21 @@ CI 顺序为仓库检查 → 三系统可移植回归/脚本测试与 Windows �
 
 正式发布由维护者在独立流程中签名，并执行 [Windows 与数据恢复验收](verification.md)。CI 不保存证书、不上传商店、不替换已安装应用。
 
+## 在 macOS 上对 Windows 工程做类型检查
+
+Windows 与 macOS 共用 `MainView*.cs` 和 `Controls`。在 Mac 上改了共享源码、手边又没有 Windows 时，可以先确认 Windows 工程的 C# 还能编译。在仓库的一份临时副本里做（桩文件不进仓库）：
+
+1. 在副本的 `ncalc/NaturplayCalculator/Platform/` 里放一个桩文件，补上 XAML 编译器本该生成的两个方法：`NaturplayCalculator.App` 与 `NaturplayCalculator.Desktop.Controls.BrandMark` 各一个 `private void InitializeComponent() { }`。
+2. 对每个要检查的配置与架构运行：
+
+```bash
+dotnet build ncalc/NaturplayCalculator/NaturplayCalculator.csproj -c Release -p:Platform=x64 \
+  -p:EnableWindowsTargeting=true -p:RestoreLockedMode=true \
+  -p:WindowsAppSDKSelfContained=false -p:GenerateAppxPackageOnBuild=false -t:Compile
+```
+
+这只是类型检查：XAML 编译器、`mt.exe`、Native AOT 和 MSIX 打包都不在 Mac 上运行，它不能代替 Windows 上的 `check.ps1`，也说明不了运行时的行为。
+
 ## 参考
 
 工程配置依据 [GitHub Actions 安全指南](https://docs.github.com/en/actions/reference/security/secure-use)、[Dependabot 配置](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference)和 [.NET SDK 选择规则](https://learn.microsoft.com/en-us/dotnet/core/tools/global-json)。

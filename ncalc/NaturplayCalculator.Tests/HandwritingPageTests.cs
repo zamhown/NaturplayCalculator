@@ -42,6 +42,61 @@ public sealed class HandwritingInterpretationTests
     [InlineData("12+39", "12+38")]
     public void AReadingTheCalculatorCannotUseIsRefused(string latex, string printed) =>
         Assert.False(HandwritingReader.TryInterpret(latex, printed, out _, out _));
+
+    [Fact]
+    public void ANameInPrintIsNotGivenUpForItsLetters()
+    {
+        var printed = new[] { "exp", "2" };
+        Assert.False(HandwritingReader.TryInterpret(@"exp\left(2\right)+7", printed, out _, out _));
+        Assert.True(HandwritingReader.TryInterpret(@"\exp \left(2\right)+7", printed, out string source, out _));
+        Assert.Equal(ExpressionPreview.ToTex("exp(2)+7"), ExpressionPreview.ToTex(source));
+    }
+}
+
+public sealed class HandwritingPrintTests
+{
+    private const string Numbers = "ei", Symbols = "abcdefghikmnpqrstuvwxyz";
+    private static string Print(string source, bool symbolic) => ExpressionPreview.Create(source, symbolic).Formula.Latex;
+
+    [Theory]
+    [InlineData("12+38*7")]
+    [InlineData("((1)/(2))+sqrt(3)")]
+    [InlineData("sin(30)^(2)+ln(2)")]
+    [InlineData("(8) yroot (3)")]
+    [InlineData("Abs(1-5)*2")]
+    [InlineData("200*(5/100)")]
+    [InlineData("(2+3)!")]
+    [InlineData("2 π")]
+    [InlineData("((1)/())")]
+    [InlineData("sqrt()+2")]
+    [InlineData("log(8)")]
+    [InlineData("exp(2)")]
+    public void WhatHandwritingCanWriteMayStandOnThePage(string source)
+    {
+        Assert.True(HandwritingReader.CanWrite(Print(source, false), Numbers), source);
+        Assert.True(HandwritingReader.CanWrite(Print(source, true), Symbols), source);
+    }
+
+    [Theory]
+    [InlineData("5 nPr 3")]
+    [InlineData("5 nCr 2")]
+    [InlineData("7 mod 3")]
+    [InlineData("Ans+2")]
+    [InlineData("arsh(1)")]
+    [InlineData("floor(2.5)")]
+    [InlineData("re(1+2 i)")]
+    public void ANotationHandwritingCannotWriteIsToldApart(string source)
+    {
+        Assert.False(HandwritingReader.CanWrite(Print(source, false), Numbers), source);
+        Assert.False(HandwritingReader.CanWrite(Print(source, true), Symbols), source);
+    }
+
+    [Fact]
+    public void ALetterCanBeWrittenOnlyWhereItIsAVariable()
+    {
+        Assert.True(HandwritingReader.CanWrite(Print("x^(2)+1", true), Symbols));
+        Assert.False(HandwritingReader.CanWrite(Print("x^(2)+1", true), Numbers));
+    }
 }
 
 public sealed class HandwritingLayoutTests
@@ -98,6 +153,65 @@ public sealed class HandwritingLayoutTests
         // Where the writer looks closely at a part, the paper that shows sets no limit.
         var free = HandwritingPlacement.Place(Layout("123456789+123456789+123456789"), 32, new InkBounds(300, 200, 480, 290));
         Assert.Equal(90 / wide.Height, free.FontSize / 32, 6);
+    }
+
+    // The type of a formula from the keys, of base size 32.
+    private const double HomeType = 32 * HandwritingPlacement.HomeScale;
+
+    [Fact]
+    public void AFormulaFromTheKeysStandsAtTheLeftOfThePaperThatShows()
+    {
+        var layout = Layout("12+38", HomeType);
+        var box = HandwritingPlacement.InkBox(layout);
+        double line = 32 + (322 - 32) * HandwritingPlacement.HomeHeight;
+        var home = HandwritingPlacement.Home(layout, 32, new SheetView(1, 0, 0), 322, 32);
+        Assert.Equal(HomeType, home.FontSize, 6);
+        Assert.Equal(HandwritingPlacement.HomeLeft, home.X + box.Left, 6);
+        // A digit on the baseline has its middle on the line.
+        Assert.Equal(line + HandwritingPlacement.HomeBaseline * HomeType, home.Y + layout.Baseline, 6);
+        Assert.InRange(home.Y + box.Top + box.Height / 2, line - .5, line + .5);
+        var moved = HandwritingPlacement.Home(layout, 32, new SheetView(2, -100, 40), 322, 32);
+        Assert.Equal(HomeType, moved.FontSize, 6);
+        Assert.Equal(HandwritingPlacement.HomeLeft, (moved.X + box.Left) * 2 - 100, 6);
+        Assert.Equal(line + HandwritingPlacement.HomeBaseline * HomeType * 2, (moved.Y + layout.Baseline) * 2 + 40, 6);
+        Assert.Equal(HomeType, HandwritingPlacement.Home(Layout("123456789+123456789+123456789+123456789", HomeType), 32, new SheetView(1, 0, 0), 322, 32).FontSize, 6);
+    }
+
+    [Fact]
+    public void FormulasFromTheKeysStandOnOneLineWhateverTheyHold()
+    {
+        var plain = Layout("12+38", HomeType); var tall = Layout("8+((6)/(3+((1)/(2))))", HomeType);
+        Assert.True(tall.Baseline > plain.Baseline + 1);
+        var view = new SheetView(1, 0, 0);
+        var first = HandwritingPlacement.Home(plain, 32, view, 322, 32); var second = HandwritingPlacement.Home(tall, 32, view, 322, 32);
+        Assert.Equal(first.Y + plain.Baseline, second.Y + tall.Baseline, 6);
+        // It is the line that a formula keeps which grew into the other key by key.
+        var one = Layout("8", HomeType);
+        var grown = HandwritingPlacement.Keep(HandwritingPlacement.Home(one, 32, view, 322, 32), one, tall);
+        Assert.Equal(second.Y, grown.Y, 6);
+    }
+
+    [Fact]
+    public void OnATallPaperAFormulaFromTheKeysStandsNearItsFoot()
+    {
+        Assert.Equal(32 + (322 - 32) * HandwritingPlacement.HomeHeight, HandwritingPlacement.HomeLine(32, 322, 32), 6);
+        double low = 900 - HandwritingPlacement.HomeDepth * HomeType;
+        Assert.True(low > 32 + (900 - 32) * HandwritingPlacement.HomeHeight);
+        Assert.Equal(low, HandwritingPlacement.HomeLine(32, 900, 32), 6);
+        var layout = Layout("12+38", HomeType);
+        var home = HandwritingPlacement.Home(layout, 32, new SheetView(1, 0, 0), 900, 32);
+        Assert.Equal(low + HandwritingPlacement.HomeBaseline * HomeType, home.Y + layout.Baseline, 6);
+    }
+
+    [Fact]
+    public void AFormulaThatIsTypedIntoKeepsItsLine()
+    {
+        var before = Layout("8+6", 40); var after = Layout("8+((6)/(3))", 40);
+        Assert.True(after.Baseline > before.Baseline + 1);
+        var kept = HandwritingPlacement.Keep(new FormulaPlacement(40, 100, 200), before, after);
+        Assert.Equal(40, kept.FontSize);
+        Assert.Equal(100, kept.X);
+        Assert.Equal(200 + before.Baseline, kept.Y + after.Baseline, 6);
     }
 
     [Fact]
@@ -217,5 +331,18 @@ public sealed class HandwritingReaderTests : IClassFixture<RecognizerFixture>
             Assert.True(reading.Success, source);
             Assert.Equal(ExpressionPreview.ToTex(source), ExpressionPreview.ToTex(reading.Source));
         }
+    }
+
+    [ModelFact]
+    public void ANameInPrintIsNeverReadAsItsLetters()
+    {
+        var layout = new TexLayoutEngine().Render(ExpressionPreview.Create("exp(2)", true).Formula.Latex, 44);
+        var page = new HandwritingPage { Layout = layout, OriginX = 40, OriginY = 30, Letters = "abcdefghikmnpqrstuvwxyz" };
+        var alone = HandwritingReader.Read(page, Array.Empty<InkStroke>(), (picture, request) => fixture.Recognizer.Recognize(picture, request));
+        Assert.True(!alone.Success || ExpressionPreview.ToTex(alone.Source) == ExpressionPreview.ToTex("exp(2)"), alone.Source);
+        var box = Digits(layout); double h = box.Height * .7, y = box.Top + box.Height * .15;
+        var continued = HandwritingReader.Read(page, Plus(box.Right + 10, y, h).Concat(Seven(box.Right + 20 + h * .5, y, h)).ToList(),
+            (picture, request) => fixture.Recognizer.Recognize(picture, request));
+        Assert.True(!continued.Success || ExpressionPreview.ToTex(continued.Source) == ExpressionPreview.ToTex("exp(2)+7"), continued.Source);
     }
 }

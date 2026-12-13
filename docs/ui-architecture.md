@@ -1,6 +1,6 @@
 # XAML 与界面状态
 
-Windows 与 macOS 编译同一份计算器界面源码，位于 `ncalc/NaturplayCalculator.Desktop`：`MainView*.cs`（纸面、键台、动效、纸带、菜单、公式编辑）、`Controls`（公式画布、图标、羽毛标记、居中符号、输入桥接）和 `InstrumentStyles.xaml`（键帽与按钮的交互状态）。Mac 项目直接包含这些文件；Windows 项目 `ncalc/NaturplayCalculator` 以链接方式编译它们，不复制、不改写。几何由可移植的 `SurfaceLayout` 计算，键表来自 `ScientificKeypad`，计算经由 `CalculatorWorkspace` 与 NaturplayMath。
+Windows 与 macOS 编译同一份计算器界面源码，位于 `ncalc/NaturplayCalculator.Desktop`：`MainView*.cs`（纸面与答案栏、手写、键台、动效、菜单、公式编辑）、`Controls`（公式画布、图标、羽毛标记、居中符号、输入桥接）和 `InstrumentStyles.xaml`（键帽与按钮的交互状态）。Mac 项目直接包含这些文件；Windows 项目 `ncalc/NaturplayCalculator` 以链接方式编译它们，不复制、不改写。几何由可移植的 `SurfaceLayout` 计算，键表来自 `ScientificKeypad`，计算经由 `CalculatorWorkspace` 与 NaturplayMath。
 
 ## 平台边界
 
@@ -11,11 +11,16 @@ Windows 与 macOS 编译同一份计算器界面源码，位于 `ncalc/Naturplay
 | `NativeWindow` | AppKit 语义色、外观、跨 Space 置顶、窗口诊断 | `SystemPalette` 按主题、强调色与高对比度解析同名语义色；标题栏按钮配色、画中画置顶、文件选择器所有者、包内 LocalFolder |
 | `NativeKeyboard` | 本窗口的 AppKit 本地事件监听 | 本 UI 线程的键盘钩子：计算器键在 TextBox 之前消费，输入法与其他窗口的键保持原路径 |
 | `NativeEditMenu` | 原生“编辑”菜单的撤销／重做 | 无菜单栏，Ctrl+Z、Ctrl+Shift+Z、Ctrl+Y 由同一撤销记录处理 |
+| `NativeGestures` | 本窗口的 AppKit 本地事件监听：触控板的捏合，Uno 不转发这种事件 | 空实现；触控板的捏合由系统作为滚轮送到，走滚轮缩放 |
 | `MotionPreferences` | “减少动态效果” | “动画效果”设置 |
 | `InkMeter` | Skia 墨迹度量 | DirectWrite（Win2D）墨迹度量 |
 | `FormulaView` 画布 | Uno `SKCanvasElement` | XAML 矢量元素（TextBlock、Path、Rectangle），在 Viewbox 任意缩放下保持清晰 |
 
 公式的布局、补间、命中和全部绘制决定（墨色、作用域淡化、空槽、方框占位符的整像素对齐、选区并集、光标）在共享的 `FormulaView.cs` 与可移植的 `FormulaPaint`／`FormulaInk` 中完成，两端只把同一组绘制指令画到各自的画布上。公式使用 STIX Two：Mac 取系统字体，Windows 使用包内 `Assets/Fonts` 的同版本字体（SIL OFL 1.1）。界面文字分别使用 Helvetica Neue 与 Segoe UI Variable（旧系统为 Segoe UI）。
+
+## 纸面
+
+纸面只有一份实现，在 `MainView.Handwriting.cs`：一张可以移动和缩放的纸（算式与笔迹都按纸的坐标保存）和它下面的答案栏（预计算、过程、结果）。按键、键盘与手写编辑的是纸上的同一条算式，光标映射、选区和输入法锚点都取自这一条算式的排版；没有单独的手写模式。JSON、XML 与排不出版的文本显示在另一张文档页上。落点、视图、答案栏高度与指针手势的规则在可移植的 `HandwritingPlacement`、`SheetLayout` 与 `SheetPointer` 里，说明见 [手写输入](handwriting.md)。
 
 ## 毛玻璃
 
@@ -27,7 +32,7 @@ Windows 与 macOS 编译同一份计算器界面源码，位于 `ncalc/Naturplay
 
 ## 平台差异
 
-只保留系统约定决定的差异：Windows 的标题栏按钮在右侧，图钉位于其左侧并排除拖动命中；快捷键显示为 Ctrl／Alt／Shift（`ShortcutText`）；置顶在 Windows 上是画中画（`CompactOverlayPresenter`），取消后恢复普通窗口；Mac 保持跨 Space 置顶。Windows 继续支持单实例与 `ncalc:` 链接激活，表达式经 `MainView.OpenExpression` 计算。界面文字两端均为中文，计算错误使用共享的 `CalculatorMessages`。
+只保留系统约定决定的差异：纸面上，Mac 的滚动（触控板双指滑动或滚轮）移动纸面，捏合或按住 ⌘ 滚动缩放，Windows 的滚轮缩放；Windows 的标题栏按钮在右侧，图钉位于其左侧并排除拖动命中；快捷键显示为 Ctrl／Alt／Shift（`ShortcutText`）；置顶在 Windows 上是画中画（`CompactOverlayPresenter`），取消后恢复普通窗口；Mac 保持跨 Space 置顶。Windows 继续支持单实例与 `ncalc:` 链接激活，表达式经 `MainView.OpenExpression` 计算。界面文字两端均为中文，计算错误使用共享的 `CalculatorMessages`。
 
 ## 验证
 
