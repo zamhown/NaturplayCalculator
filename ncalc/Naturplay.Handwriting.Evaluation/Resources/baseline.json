@@ -1,0 +1,12 @@
+{
+  "note": "The number of formulas each suite read when the baseline was recorded (2026-12-10, int8 model, constrained decoding, evidence of the marks). 'run --check' fails below these. The random suite may differ by a formula or two between processors, so its floor is a little lower than the 257 of 300 that were read.",
+  "atLeast": {
+    "public": 70,
+    "composed": 24,
+    "decimal": 8,
+    "box": 8,
+    "typeset": 41,
+    "continued": 12,
+    "random": 250
+  }
+}

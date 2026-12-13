@@ -1,0 +1,31 @@
+<Project>
+  <!-- Import this file into an application, a test project or a tool that reads handwriting.
+       It assembles the model from the parts kept in the repository (no part is larger than
+       48 MiB, so that the repository needs no large-file storage) and copies it, with the
+       vocabulary, into a Handwriting folder beside the executable. -->
+  <PropertyGroup>
+    <NaturplayHandwritingModelSource>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'Model'))</NaturplayHandwritingModelSource>
+    <NaturplayHandwritingModelOutput>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'handwriting-model'))</NaturplayHandwritingModelOutput>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- In order: a wildcard does not promise one on every file system. -->
+    <NaturplayHandwritingEncoderPart Include="$(NaturplayHandwritingModelSource)encoder.onnx.01;$(NaturplayHandwritingModelSource)encoder.onnx.02" />
+    <NaturplayHandwritingDecoderPart Include="$(NaturplayHandwritingModelSource)decoder.onnx.01;$(NaturplayHandwritingModelSource)decoder.onnx.02;$(NaturplayHandwritingModelSource)decoder.onnx.03;$(NaturplayHandwritingModelSource)decoder.onnx.04;$(NaturplayHandwritingModelSource)decoder.onnx.05" />
+    <Content Include="$(NaturplayHandwritingModelOutput)encoder.onnx" Link="Handwriting\encoder.onnx" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <Content Include="$(NaturplayHandwritingModelOutput)decoder.onnx" Link="Handwriting\decoder.onnx" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <Content Include="$(NaturplayHandwritingModelSource)tokenizer.json" Link="Handwriting\tokenizer.json" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+  <Target Name="AssembleNaturplayHandwritingModel" BeforeTargets="AssignTargetPaths;BeforeBuild"
+          Inputs="@(NaturplayHandwritingEncoderPart);@(NaturplayHandwritingDecoderPart)"
+          Outputs="$(NaturplayHandwritingModelOutput)encoder.onnx;$(NaturplayHandwritingModelOutput)decoder.onnx">
+    <MakeDir Directories="$(NaturplayHandwritingModelOutput)" />
+    <Exec Condition="'$(OS)' == 'Windows_NT'" StandardOutputImportance="low"
+          Command="copy /b /y @(NaturplayHandwritingEncoderPart->'&quot;%(FullPath)&quot;', '+') &quot;$(NaturplayHandwritingModelOutput)encoder.onnx&quot;" />
+    <Exec Condition="'$(OS)' == 'Windows_NT'" StandardOutputImportance="low"
+          Command="copy /b /y @(NaturplayHandwritingDecoderPart->'&quot;%(FullPath)&quot;', '+') &quot;$(NaturplayHandwritingModelOutput)decoder.onnx&quot;" />
+    <Exec Condition="'$(OS)' != 'Windows_NT'"
+          Command="cat @(NaturplayHandwritingEncoderPart->'&quot;%(FullPath)&quot;', ' ') &gt; &quot;$(NaturplayHandwritingModelOutput)encoder.onnx&quot;" />
+    <Exec Condition="'$(OS)' != 'Windows_NT'"
+          Command="cat @(NaturplayHandwritingDecoderPart->'&quot;%(FullPath)&quot;', ' ') &gt; &quot;$(NaturplayHandwritingModelOutput)decoder.onnx&quot;" />
+  </Target>
+</Project>

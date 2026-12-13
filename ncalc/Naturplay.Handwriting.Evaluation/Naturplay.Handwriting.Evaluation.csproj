@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Naturplay.Handwriting\Naturplay.Handwriting.csproj" />
+    <ProjectReference Include="..\NaturplayCalculator.Presentation\NaturplayCalculator.Presentation.csproj" />
+    <!-- Only to read the public handwriting sets, which are published as Parquet files. -->
+    <PackageReference Include="Parquet.Net" Version="5.0.2" />
+    <!-- The version Parquet.Net asks for has a known vulnerability; this one is compatible and fixed. -->
+    <PackageReference Include="Snappier" Version="1.3.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="Resources\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Import Project="..\Naturplay.Handwriting\build\Naturplay.Handwriting.Model.targets" />
+</Project>

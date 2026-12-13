@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Deterministic>true</Deterministic>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <Description>Reads a handwritten mathematical expression, given as strokes of a pen, into LaTeX. Runs a TexTeller 3 model on ONNX Runtime, on the device.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The model is not compiled into the library. An application that reads handwriting
+         imports build/Naturplay.Handwriting.Model.targets, which puts it beside the executable. -->
+    <None Include="Model\**" Visible="true" />
+    <None Include="build\**" />
+    <InternalsVisibleTo Include="NaturplayCalculator.Tests" />
+    <InternalsVisibleTo Include="Naturplay.Handwriting.Evaluation" />
+  </ItemGroup>
+</Project>

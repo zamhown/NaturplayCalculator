@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "Microsoft.NET.ILLink.Tasks": {
+        "type": "Direct",
+        "requested": "[10.0.14, )",
+        "resolved": "10.0.14",
+        "contentHash": "YlTamXppEQls6DYWt7RdUuwWDb0lyw/vXCaGeQpLCpsLmfwGuCkOz/vIGgMTV7ECsJcavkCOkxZXv9s8rdAHkQ=="
+      },
+      "Microsoft.ML.OnnxRuntime": {
+        "type": "Transitive",
+        "resolved": "1.32.0",
+        "contentHash": "3O3isLjl6ChjMvzZMt3in+uUymFxQK5+vd1UuSShmbUjHezHXgcze6KF5NquC/uPuL/++0CpI7qUBRrf+g1ezg==",
+        "dependencies": {
+          "Microsoft.ML.OnnxRuntime.Managed": "1.32.0"
+        }
+      },
+      "Microsoft.ML.OnnxRuntime.Managed": {
+        "type": "Transitive",
+        "resolved": "1.32.0",
+        "contentHash": "ApCfJdeUnrO4v+9KWtxnm/Uk3UlzdbNqGb64uBXh85RToxYbW1COJM/avDj3INNTwfEE6LUIWaJIxov0YWNa1g==",
+        "dependencies": {
+          "System.Numerics.Tensors": "9.0.0"
+        }
+      },
+      "Newtonsoft.Json": {
+        "type": "Transitive",
+        "resolved": "13.0.4",
+        "contentHash": "pdgNNMai3zv51W5aq268sujXUyx7SNdE2bj1wZcWjAQrKMFZV260lbqYop1d2GM67JI1huLRwxo9ZqnfF/lC6A=="
+      },
+      "System.Numerics.Tensors": {
+        "type": "Transitive",
+        "resolved": "9.0.0",
+        "contentHash": "hyJB4UlpAi19Xr9AXzu2NuagKC4lPfHObNMEAA0HmqFz2rX7wKgzeYzO/jM/eBHDhnUGFFEjk5cOoJaxqg5J4A=="
+      },
+      "jsonparser": {
+        "type": "Project",
+        "dependencies": {
+          "Newtonsoft.Json": "[13.0.4, )"
+        }
+      },
+      "naturplay.handwriting": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.ML.OnnxRuntime": "[1.32.0, )"
+        }
+      },
+      "naturplay.tex": {
+        "type": "Project"
+      },
+      "naturplaycalculator.core": {
+        "type": "Project",
+        "dependencies": {
+          "JsonParser": "[1.0.0, )",
+          "NaturplayMath": "[1.0.0, )"
+        }
+      },
+      "naturplaymath": {
+        "type": "Project",
+        "dependencies": {
+          "NaturplayMath.Core": "[1.0.0, )",
+          "NaturplayMath.Numerics": "[1.0.0, )",
+          "NaturplayMath.Symbolics": "[1.0.0, )"
+        }
+      },
+      "naturplaymath.core": {
+        "type": "Project"
+      },
+      "naturplaymath.numerics": {
+        "type": "Project",
+        "dependencies": {
+          "NaturplayMath.Core": "[1.0.0, )",
+          "NaturplayMath.Symbolics": "[1.0.0, )"
+        }
+      },
+      "naturplaymath.symbolics": {
+        "type": "Project",
+        "dependencies": {
+          "NaturplayMath.Core": "[1.0.0, )"
+        }
+      }
+    }
+  }
+}
